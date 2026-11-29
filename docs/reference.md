@@ -2016,6 +2016,8 @@ magpie model spec kenari/glm-5:free                          # what it has, and 
 magpie model spec kenari/glm-5:free --context 128k --output 16k --vision on --reasoning low-high
 magpie model spec kenari/glm-5:free --reasoning low,medium,high   # a list instead of a range
 magpie model spec kenari/glm-5:free --reasoning off          # send it no reasoning field
+magpie model spec kenari/glm-5:free --reasoning-override none,low,high,max # set its verified supported levels
+magpie model spec kenari/glm-5:free --reasoning-override auto # use the catalog's supported levels again
 magpie model spec kenari/glm-5:free --vision auto            # take one value of yours off
 magpie model spec "kenari/*" --context 200000 --output 32k   # every model of the provider without its own
 magpie model spec kenari/glm-5:free --reset                  # take every value of yours off
@@ -2033,6 +2035,23 @@ the vendor is still asked at any level it has, as with
 `magpie model efforts`. A bad number, an
 unknown flag, a level that isn't one, or a range that runs backwards is
 refused, and nothing of the command is written.
+
+`--reasoning-override` sets the complete list of supported levels for that
+provider and model in `modelEffortOverrides`. Use the levels verified for that
+upstream. Request routing and agent model exports use the override, and any
+existing reasoning selection still narrows the levels offered. `none` is a
+level that explicitly asks for thinking off. The override survives catalog
+refreshes and restarts. Clear it with `--reasoning-override auto`.
+
+In the app the same override is in a model's settings, under "Not in its
+list": the levels ticked replace the list's, and none ticked is the list's
+again. Beside it, "Serves Fast" (`modelFastOffered`) says a model on a
+provider you added by its address serves Codex's Fast though its list
+offers no service tier: Codex is offered Fast on it and the `priority` an
+agent asks for is sent. It never makes Fast the default. If the upstream
+turns the tier away, the request goes again once at the usual speed and the
+same effort, and Usage says "not sent fast". Restore default
+takes both off.
 
 What you set wins everywhere magpie reads a model: the app's badges and
 level chips, the gateway's `/v1/models` (`context_window`,
@@ -3542,7 +3561,7 @@ you press *Add*. `magpie import <link>` does the same in a terminal.
 | `website`, `keys` | the vendor's site and its API-key page (https)               |
 | `icon`      | an https picture of the vendor's own (PNG, JPEG, GIF, WebP, ICO, SVG, at most 1 MB). magpie downloads it once, after you confirm the import, into its icons folder; without one it falls back to the catalog's logo or a plain mark |
 | `balance`   | where the key's balance is read (https), on the host of one of the base URLs, asked with the key; `{key}` in it stands for the key. Without it magpie reads the vendors it knows and asks a relay new-api's and sub2api's balance paths |
-| `balance_path` | where the amount is in the JSON reply (`data.balance`, `$ data.quota / 500000`, `;` between several); needs `balance` |
+| `balance_path` | where the amount is in the JSON reply (`data.balance`, `$ data.quota / 500000`, `;` between several); a part ending in `@` is a time, not an amount: a Unix time in seconds or milliseconds, or a date, shown as its date (`重置: quota.resetsAt@`); needs `balance` |
 | `balance_method` | `GET` (the default) or `POST` with no body; needs `balance` |
 
 Base URLs must be https (plain http only to this machine or the local
@@ -3609,9 +3628,14 @@ release page's redirect when the API is rate-limited), with its
 `SHA256SUMS` and `SHA256SUMS.sig` from github.com. They go through the same
 check as the feed's: the ed25519 signature against the key built into the
 binary, the version in the signed message, each file's hash from the signed
-list. A release read this way must be signed whatever its version. The
-Stable and Daily channels and a `MAGPIE_UPDATE_FEED` of your own don't
-fall back.
+list. A release read this way must be signed whatever its version. On
+the Stable and Daily channels it is the channel's pick as GitHub keeps
+it: `stable.json` and `daily.json` (`{"version": "0.1.N", "urgent":
+false}`) on `yetone/magpie`'s `channels` branch, which
+`.github/workflows/channels.yml` copies from the feed each hour and when
+a release is out; read through the API, then through github.com (and a
+`--mirror`). A pick that can't be read is an error, never the newest
+release. A `MAGPIE_UPDATE_FEED` of your own doesn't fall back.
 
 Settings → About → *Update source* (`"updateSource"` in settings.json,
 `magpie settings set updateSource github`, this computer's own) chooses where an
@@ -3620,9 +3644,11 @@ usemagpie.ai, then GitHub. `site` (usemagpie.ai only) never goes to GitHub,
 for the release or for a file. `github` (GitHub only) reads the release from
 `yetone/magpie-releases` without asking the feed, and downloads files from
 github.com (through a `--mirror` when one is given, then GitHub's API route);
-usemagpie.ai is not asked. On the Stable and Daily channels the release is
-only the site's pick, so `github` still reads it from the feed and downloads
-from GitHub. A `MAGPIE_UPDATE_FEED` of your own is never overridden. Every source
+usemagpie.ai is not asked, on any channel (Stable's and Daily's pick come
+from GitHub's copy, above), and neither are the release notes: What's new
+reads them from GitHub's release list (at most six pages of a hundred);
+on Automatic it goes there when the site's notes fail (#8225). A
+`MAGPIE_UPDATE_FEED` of your own is never overridden. Every source
 is held to the same signature and hashes (`Release.verify`).
 
 Release files are downloaded from usemagpie.ai's copy on Cloudflare R2

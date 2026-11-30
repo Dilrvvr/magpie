@@ -151,6 +151,15 @@ type Settings struct {
 	// server and one on the desk, read on one scale). Empty follows the
 	// system. See Location.
 	TimeZone string `json:"timeZone,omitempty"`
+	// ClockZones are the IANA zones the times of day were typed in, by
+	// the setting they are kept for (ClockCheckin, ClockBarkDaily,
+	// ClockCodexWarm, ClockClaudeWarm, ClockCodexWarmOf): the browser's,
+	// sent with the Settings page's save. magpie in a UTC container keeps
+	// a check-in its user set to 09:00 in UTC+8 at 09:00 there
+	// (plugins#1346). One with none, every one set before zones were
+	// kept, set from the CLI, or set where the browser's clock is this
+	// computer's, is on this computer's clock (ClockIn).
+	ClockZones map[string]string `json:"clockZones,omitempty"`
 	// Dock keeps magpie in the Mac's Dock as well as the menu bar, for a
 	// menu bar too full to show its icon.
 	Dock bool `json:"dock,omitempty"`
@@ -415,7 +424,8 @@ type Settings struct {
 	// "agyWarmup" is left unread and dropped at the next save.
 
 	// CodexWarmAt starts each ChatGPT account's 5-hour window at a time of
-	// day of the user's choosing, local "15:04", with the same tiny
+	// day of the user's choosing, "15:04" in the zone it was set in
+	// (ClockIn of ClockCodexWarm), with the same tiny
 	// request: an account whose 5-hour window isn't running then gets one,
 	// so the windows line up with the day (06:00 gives three by 21:00, where
 	// the first use at 9 gives two by the end of it); "" off. It works
@@ -531,7 +541,8 @@ type Settings struct {
 	// "<provider>|<display name>", which provider.adoptLegacyPluginCheckins
 	// carries over).
 	CheckinOff []string `json:"checkinOff,omitempty"`
-	// CheckinAt is the local time of day ("15:04") every daily check-in,
+	// CheckinAt is the time of day ("15:04"), in the zone it was set in
+	// (ClockIn of ClockCheckin), every daily check-in,
 	// built-in and plugin, waits for before it asks for the vendor's day
 	// (times_ang on X: 可以调整自动签到的时间吗); "" asks as the day turns,
 	// as before. It holds the day's first ask only: the vendor's own turn
@@ -905,8 +916,9 @@ type Settings struct {
 	// https://api.day.app, or a self-hosted Bark server's address) and the
 	// device key the app shows. The key is a secret: the Settings page is
 	// told only that one is set, and a backup or sync without keys leaves
-	// it out, as it does GitHubToken. BarkDaily is the time of day, "HH:MM",
-	// a summary is pushed once a day: what today cost and the allowances
+	// it out, as it does GitHubToken. BarkDaily is the time of day, "HH:MM"
+	// in the zone it was set in (ClockIn of ClockBarkDaily), a summary is
+	// pushed once a day: what today cost and the allowances
 	// near their end; "" is off.
 	BarkServer string `json:"barkServer,omitempty"`
 	BarkKey    string `json:"barkKey,omitempty"`
@@ -921,6 +933,16 @@ type Settings struct {
 	TelegramToken  string `json:"telegramToken,omitempty"`
 	TelegramChat   string `json:"telegramChat,omitempty"`
 	DiscordWebhook string `json:"discordWebhook,omitempty"`
+	// TelegramAPI is the Bot API server Telegram's alerts go to, where
+	// api.telegram.org is blocked: a self-hosted one or a proxy to it
+	// (Hexguu on X). "" is Telegram's own. No secret, as BarkServer isn't:
+	// the token goes in the path of each request, not here.
+	TelegramAPI string `json:"telegramAPI,omitempty"`
+	// PushoverToken and PushoverUser are a Pushover application's API token
+	// and the user (or group) key it sends to (VersunPan on X): secrets
+	// both, kept as the Telegram token is.
+	PushoverToken string `json:"pushoverToken,omitempty"`
+	PushoverUser  string `json:"pushoverUser,omitempty"`
 	// PlainNames has the model lists magpie gives agents name each model
 	// by its name alone, without its provider's or "routing group" after it
 	// (#335) — but for two in one list that would read the same, which keep
@@ -2839,6 +2861,21 @@ func UseRedactModel(name string) error {
 	return save(s, false)
 }
 
+// Edit saves the settings as edit leaves them, read and written under one
+// lock, so a save between the two isn't lost. A file that can't be read
+// is unknown, never empty: Edit then writes nothing, nor when edit fails.
+func Edit(edit func(*Settings) error) error {
+	defer lockFile()()
+	s, err := loadChecked()
+	if err != nil {
+		return err
+	}
+	if err := edit(&s); err != nil {
+		return err
+	}
+	return save(s, false)
+}
+
 // save is called under fileMu. Only the consent setter may replace recording.
 func save(s Settings, recording bool) error { return saveOwn(s, recording, false) }
 
@@ -2961,7 +2998,13 @@ func saveOwn(s Settings, recording, reads bool) error {
 	if err := CheckTelegram(s.TelegramToken, s.TelegramChat); err != nil {
 		return err
 	}
+	if err := CheckTelegramAPI(s.TelegramAPI); err != nil {
+		return err
+	}
 	if err := CheckDiscord(s.DiscordWebhook); err != nil {
+		return err
+	}
+	if err := CheckPushover(s.PushoverToken, s.PushoverUser); err != nil {
 		return err
 	}
 	if math.IsNaN(s.BalanceAlert) || math.IsInf(s.BalanceAlert, 0) || s.BalanceAlert < 0 {
@@ -3289,7 +3332,9 @@ func (s Settings) normal() Settings {
 	}
 	s.BarkServer, s.BarkKey, s.BarkDaily = normalBark(s.BarkServer, s.BarkKey, s.BarkDaily)
 	s.TelegramToken, s.TelegramChat = strings.TrimSpace(s.TelegramToken), strings.TrimSpace(s.TelegramChat)
+	s.TelegramAPI = NormalTelegramAPI(s.TelegramAPI)
 	s.DiscordWebhook = strings.TrimSpace(s.DiscordWebhook)
+	s.PushoverToken, s.PushoverUser = strings.TrimSpace(s.PushoverToken), strings.TrimSpace(s.PushoverUser)
 	// a reply's model name: memberModel, as a magpie before replyModel
 	// kept it, when replyModel isn't set, and kept beside it for that
 	// magpie
@@ -3320,6 +3365,8 @@ func (s Settings) normal() Settings {
 			s.CodexWarmAtOf = nil
 		}
 	}
+	// the zones the times were typed in, of the times still set
+	s.ClockZones = normalClockZones(s)
 	return s
 }
 

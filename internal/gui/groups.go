@@ -157,6 +157,10 @@ type groupJSON struct {
 	// the user's next message said went wrong (gateway.GroupCorrections),
 	// which its card says beside what routing saved
 	Corrections []gateway.Corrected `json:"corrections,omitempty"`
+	// Moves: how its turns moved between members within them over the
+	// last 7 days (gateway.GroupMoves), which its card says beside what
+	// routing saved
+	Moves *gateway.Moves `json:"moves,omitempty"`
 }
 
 type classifierFailedJSON struct {
@@ -173,6 +177,9 @@ var groupDeciding = gateway.GroupDeciding
 
 // groupCorrections is gateway.GroupCorrections, which a test stands in for
 var groupCorrections = gateway.GroupCorrections
+
+// groupMoves is gateway.GroupMoves, which a test stands in for
+var groupMoves = gateway.GroupMoves
 
 type memberJSON struct {
 	ID       string `json:"id"`
@@ -194,6 +201,11 @@ type memberJSON struct {
 	// "<provider>/<id>" as Accounts has them ("provider/model#<id>",
 	// EastonXvii on X); "" for every one the group allows
 	Account string `json:"account,omitempty"`
+	// Cards, on a member a Remote magpie serves, is the id here of the
+	// cards of the provider serving it there (provider.RemoteCardOf,
+	// "office/codex"), which the Routing page draws its plan bar from as
+	// it does a provider's own (baranwang on X); "" for any other member
+	Cards string `json:"cards,omitempty"`
 	// Billing is how its provider bills: plan, payg or mixed, "" when
 	// unknown (provider.BillingKind; EV_John_Liu on X)
 	Billing string `json:"billing,omitempty"`
@@ -510,6 +522,9 @@ func groupsState() groupsJSON {
 		}
 		if g.Ruled() {
 			gj.Corrections = groupCorrections(g.ID, time.Now())
+			if m, ok := groupMoves(g.ID, time.Now()); ok {
+				gj.Moves = &m
+			}
 		}
 		for _, e := range served {
 			if e.Group == g.ID {
@@ -563,6 +578,7 @@ func groupsState() groupsJSON {
 				if m.Account != "" {
 					m.On = 1 // its own account alone
 				}
+				m.Cards = provider.RemoteCardOf(p, model)
 				m.CanFast = provider.CanFast(p, model)
 				m.OwnFast = m.CanFast && provider.OwnFast(p, model)
 				m.Fast = m.CanFast && g.IsFast(id)

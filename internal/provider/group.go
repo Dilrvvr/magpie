@@ -314,6 +314,14 @@ type Group struct {
 	// a number, which is how it is read; "" keeps magpie's. At most
 	// MaxClassifyPrompt characters.
 	ClassifyPrompt string `json:"classifyPrompt,omitempty"`
+	// ClassifyImage shows the classifier the first image a turn's
+	// message sends, made small (384 px on its long side), when the
+	// classifier is a model that takes images: "what's wrong in this
+	// screenshot" says little by its words. Off, it is told how many
+	// images there are and shown none, at no image tokens, and no image
+	// of the user's goes to the classifier's provider. A decision model
+	// (Jev) is told the count either way.
+	ClassifyImage bool `json:"classifyImage,omitempty"`
 	// Effort "auto" has the classifier — Jev, from TypeSafe's decision API,
 	// or any model, asked in words — judge how hard each turn is to think
 	// about as it begins, and the turn asks its model for that much
@@ -1710,7 +1718,13 @@ func resolveAlso(entries []Entry, id string, also func(p Provider, model string)
 // and a decision model, never in the catalog, is still a decision
 // group's.
 func unpicked(find entryOf, p Provider, m string) bool {
-	return len(p.Models) > 0 && find(p.ID, m) < 0 && !p.DecidesModel(m)
+	if len(p.Models) == 0 || find(p.ID, m) >= 0 || p.DecidesModel(m) {
+		return false
+	}
+	// an id a plugin's model was listed by before is that model's
+	// (plugin_former.go)
+	now := p.nowListedAs(m)
+	return now == m || find(p.ID, now) < 0
 }
 
 // listedSpelling is provider pid's model m as its list spells it, where

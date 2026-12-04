@@ -408,7 +408,7 @@ type Settings struct {
 	// (gateway/request_text.go). The request archive is apart from it.
 	HideRequestText bool `json:"hideRequestText,omitempty"`
 	// RequestArchive keeps each call the gateway serves — its headers and
-	// bodies both ways, secrets taken out — in the S3 bucket sync keeps
+	// bodies both ways, secrets taken out — in the S3 bucket (or Azure Blob container) sync keeps
 	// its backup in (gateway/archive.go), for looking into a request later.
 	RequestArchive bool `json:"requestArchive,omitempty"`
 	// RequestArchiveMaxMB is how much of each body the archive keeps, in
@@ -798,6 +798,14 @@ type Settings struct {
 	GroupSink       bool `json:"groupSink,omitempty"`
 	GroupFirstToken int  `json:"groupFirstToken,omitempty"`
 	GroupPatience   int  `json:"groupPatience,omitempty"`
+	// Fallback is where every provider's requests go once the provider and
+	// its own fallbacks can't take them (GoldenLoaf12h on X: one place to
+	// say what a task goes on with, so it never stops): models as agents
+	// pick them ("provider/model") and routing groups ("group/<id>"),
+	// tried in order after a provider's own Fallback, which is tried
+	// first (provider.Fallbacks). A request held to one provider (a token
+	// count, a drawing, a decision) never takes it.
+	Fallback []string `json:"fallback,omitempty"`
 	// BusyLoad puts a model whose plugin reports it busier than this
 	// percent behind the others it could go to (plugin.ModelLoad,
 	// axelburks on Discord): from 1 to BusyLoadMost-1, past 100 for a
@@ -838,6 +846,13 @@ type Settings struct {
 	// for SearchCountDefault. A web_search call that names a count (the
 	// web-search MCP server's) is answered with that.
 	SearchCount int `json:"searchCount,omitempty"`
+	// PageReader is what reads a page for web_fetch and the chat page's
+	// read_url (iwinux on Discord): "" for magpie's own fetch, or the
+	// vendor id of a search API a plugin gives that reads pages too
+	// (provider.SearchVendor.Reads). That API is asked first, with its
+	// keys, and magpie's own fetch reads the page when it fails; a page
+	// at a private address never goes to it (gateway.readPage).
+	PageReader string `json:"pageReader,omitempty"`
 	// TrayUsages are the subscriptions and plans whose windows are shown
 	// beside the tray icon, in the order shown, each by its provider and
 	// account ("claude|a@b.c"); none when empty.
@@ -1017,8 +1032,14 @@ type Settings struct {
 	// over PlainNames and PlainOwnNames, which it keeps for when it is
 	// turned off (#8645; provider.SuffixID). A name the user gave stays.
 	IDNames bool `json:"idNames,omitempty"`
+	// ProviderFirst has those lists name each model with its provider's
+	// before its name, "DeepSeek · DeepSeek V4", so an agent's picker that
+	// sorts by name keeps each provider's together (Sinian__ on X;
+	// provider.SuffixFirst). Like IDNames it is set over PlainNames and
+	// PlainOwnNames, which it keeps, and the two are never on together.
+	ProviderFirst bool `json:"providerFirst,omitempty"`
 	// AgentSuffix is an agent's own Provider in model names, by the id
-	// its lists are kept by (lower-cased): "on", "own", "off" or "id", over
+	// its lists are kept by (lower-cased): "on", "own", "off", "id" or "first", over
 	// PlainNames and PlainOwnNames for that agent alone (KillTry27355 on
 	// X). An agent it doesn't name follows those two (provider.LabelsFor).
 	AgentSuffix map[string]string `json:"agentSuffix,omitempty"`
@@ -1177,6 +1198,11 @@ type Settings struct {
 	// (wangye1644294 on X) before finishing it. Kept here, not in the
 	// page's storage, so the panel, the window and a reload agree.
 	GuideHidden bool `json:"guideHidden,omitempty"`
+	// PanelArtHidden: the user turned off the tray panel's Artifacts tab,
+	// its newest artifacts, from the tab's own menu (Phoen1xCode on
+	// Discord); Settings › General brings it back. Shown by default
+	// (@WJaunita45604 on X asked for them).
+	PanelArtHidden bool `json:"panelArtHidden,omitempty"`
 	// CompactAt is the window told for a longer one when FullContext is
 	// off, in tokens: 0 is WorkingWindow (#876: 272K was the only one).
 	// A provider's or a model's own (ModelCompacts) comes before it.
@@ -1355,6 +1381,11 @@ type Settings struct {
 	// Harness's own DeepSeek models, #1642): only magpie's are offered, and
 	// one the agent is set to stays.
 	OwnModelsHidden []string `json:"ownModelsHidden,omitempty"`
+	// OwnModelsShown are the agents, by id, whose own models the user
+	// switched on in their model list. Only Codex's is read: Usage only on
+	// its ChatGPT subscription leaves them out of its picker (#2530)
+	// unless they are here (provider.OwnModelsLeftOut).
+	OwnModelsShown []string `json:"ownModelsShown,omitempty"`
 	// AgentEfforts are the reasoning efforts the gateway asks for on an
 	// agent's requests, by agent id, for an agent whose own config can't
 	// carry one (Cursor Private Inference, #1003): one of the levels in
@@ -1496,6 +1527,14 @@ type Settings struct {
 	// for it (kdajenks on X). Absent is the usual speed
 	// (provider.ModelTier).
 	ModelTiers map[string]string `json:"modelTiers,omitempty"`
+	// ModelEffortDeciders are the decision models the user had pick one
+	// model's reasoning for each turn, by "<provider id>/<model id>": a
+	// model ("provider/model", Jev) or a routing group ("group/<id>"),
+	// asked as a routing group whose effort is picked per turn asks its
+	// classifier, while the model stays the one the agent asked for
+	// (GoldenLoaf12h on X). Absent is the agent's effort
+	// (provider.ModelEffortBy).
+	ModelEffortDeciders map[string]string `json:"modelEffortDeciders,omitempty"`
 	// ModelFastOffered are the models the user said serve Fast (service
 	// tier "priority"), by "<provider id>/<model id>", though their
 	// vendor's list offers no tier (#8107): Codex is offered Fast on them
@@ -3302,6 +3341,15 @@ func saveOwn(s Settings, recording, reads bool) error {
 		}
 	}
 	s.SearcherThen = then
+	// trimmed, each once (what can be named is checked where it is set,
+	// settingsapi.Merge: a refusal here would hold every other save back)
+	var fallback []string
+	for _, v := range s.Fallback {
+		if v = strings.TrimSpace(v); v != "" && !slices.Contains(fallback, v) {
+			fallback = append(fallback, v)
+		}
+	}
+	s.Fallback = fallback
 	for _, e := range []*string{&s.VisionEffort, &s.SearcherEffort} {
 		if *e = strings.ToLower(strings.TrimSpace(*e)); *e != "" && !slices.Contains(catalog.EffortRank, *e) {
 			return fmt.Errorf("a model's reasoning must be one of %s, or empty for the default, not %q", strings.Join(catalog.EffortRank, ", "), *e)

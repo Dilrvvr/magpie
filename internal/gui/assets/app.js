@@ -6334,6 +6334,8 @@ function renderProviders(quiet) {
     if (p.off) name.append(el("span", "badge off", t("Switched off")));
     if (p.self) name.append(Object.assign(el("span", "badge" + (p.keepSelf ? "" : " off"), t("This magpie")), { title: selfNote(p) }));
     if (p.move && p.move.state !== "plugin") name.append(deprecatedBadge());
+    // its vendor may suspend the account (riskmark.js, MichaelRyanWX on X)
+    window.riskMark?.(name, !p.keptTo && p.account?.agent);
     if (p.proxyGone) name.append(Object.assign(el("span", "badge off", t("Proxy missing: {name}", { name: p.proxyGone })), { title: t("This provider's proxy isn't on this computer, so its requests fail until another is picked") }));
     const n = p.models.filter((m) => m.on).length;
     // rate windows: what it bills at now (#2463)
@@ -6355,6 +6357,11 @@ function renderProviders(quiet) {
     const lapsed = inUse.length > 0 && inUse.every((l) => l.lapsed);
     const sub = el("div", "sub", (p.account ? t(lapsed ? "{user} is signed out" : "signed in as {user}", { user: p.account.user }) : p.host) + " · " + models), ru = p.remoteUpdate;
     if (ru) sub.append(" · ", Object.assign(el("span", "rup", t(ru.say, ru)), { title: t(ru.tip, ru) }));
+    // an account its vendor disabled, named on the row (restLineOf)
+    for (const [user, rs] of Object.entries(p.accountRests || {})) {
+      const r = rs.find((x) => x.by === "disabled" && !x.notice && restShown(x));
+      if (r) sub.append(" · ", el("span", "acct-off", t("{user} disabled by {vendor}", { user, vendor: r.vendor || t("the vendor") })));
+    }
     who.append(name, sub);
     const uses = window.agentModelUses?.(p, lapsed) || el("div", "uses");
     let key;
@@ -7498,6 +7505,7 @@ function subTile(x) {
     b.querySelector(".nm").append(deprecatedBadge());
     b.title += "\n" + t("Deprecated") + " · " + t(DEPRECATED_WHY);
   }
+  window.riskMark?.(b.querySelector(".nm"), x.agent);
   if (n) {
     markAdded(b, x.single ? 1 : n);
     b.title += "\n" + (x.single ? t("Signed in") : t(n === 1 ? "1 account" : "{n} accounts", { n })) + " · " + t(x.single ? "signed in · click to switch account" : "click to add another account");
@@ -8133,7 +8141,7 @@ document.addEventListener("click", (e) => {
 // groupAdvanced: the editor's Advanced rows under small headings
 // (advgroups.js, fetched as Providers first draws, so an editor opens with
 // them in place), and its Sessions at once (provlimits.js) with them
-const advMod = () => (advMod.p ||= Promise.all([import("./advgroups.js"), import("./provlimits.js"), agentModelPick()].map((m) => m.catch(() => {}))).finally(() => advMod.done = true));
+const advMod = () => (advMod.p ||= Promise.all([import("./advgroups.js"), import("./provlimits.js"), import("./riskmark.js"), agentModelPick()].map((m) => m.catch(() => {}))).finally(() => advMod.done = true));
 const groupAdvanced = (b) => self.advGroups?.(b);
 // advancedSet says whether a setting under the editor's Advanced is set,
 // which opens it: none hides behind a fold
@@ -11327,7 +11335,7 @@ function detectAPIs(p, base, use) {
       pl.title = t(hint);
       const res = el("span", "res " + (x.ok ? "ok" : "bad"));
       res.append(svg(x.ok ? CHECK : CROSS, 10, 2));
-      const why = x.status ? `${x.status} · ${x.error}` : t(x.error || "");
+      const why = testSaid(x);
       res.append(el("span", "", x.ok ? ledTook(x.ms) : why));
       res.title = (x.model ? t("model {model}", { model: x.model }) : "") + (x.ok ? "" : "\n" + why);
       e.append(pl, el("code", "", x.base || "—"), res);
@@ -11440,7 +11448,7 @@ function detectAPIs(p, base, use) {
         cell.dataset.model = md.model;
         cell.dataset.api = a;
         cell.append(svg(x.ok ? CHECK : CROSS, 10, 2));
-        const why = x.status ? `${x.status} · ${x.error || ""}` : t(x.error || "");
+        const why = testSaid(x);
         cell.append(el("span", "", x.ok ? ledTook(x.ms) : why));
         cell.title = `${md.model} · ${apiLabel(a)}\n` + (x.ok ? t("Answered in {took}", { took: ledTook(x.ms) }) : why);
         if (x.ok) okOn.push(a);
@@ -12711,14 +12719,12 @@ function fallbackHint(p) {
 // being the one in use.
 // Moved ones are signed in by their plugin (subOf); see AGENTS.md.
 
-// NancyTom on X, 11-04
-const WORKBUDDY_RISK = "Tencent may suspend a WorkBuddy account it sees used outside WorkBuddy. Accounts of the international build, WorkBuddy AI, have been banned after use through other agents (DeepSeek Harness among them), and changing an agent's prompt doesn't prevent it. Use an account you can afford to lose.";
-const QODER_RISK = "Qoder has no public API for this; magpie signs requests as its desktop client would, which Qoder may treat as third-party use and act on. Use an account you can afford to lose.";
+// risk: said before its first account is signed in, and marked where it
+// is listed; what is said is in riskmark.js (riskNoteOf)
 const SUBS = [
   // both can also come from CLIProxyAPI's auth files or the agent's own (importing below)
   // Anthropic has banned accounts it saw used from other tools: said before one is added
-  { agent: "claude", name: "Claude", icon: "claude-color", plans: "Pro · Max · Team", importable: true, risk: true,
-    riskNote: "Anthropic may suspend or ban a Claude account it sees used outside its own apps. magpie sends requests through Claude Code, but Anthropic may still act on them; you use it at your own risk. Use an account you can afford to lose." },
+  { agent: "claude", name: "Claude", icon: "claude-color", plans: "Pro · Max · Team", importable: true, risk: true },
   { agent: "codex", name: "ChatGPT", icon: "openai", plans: "Plus · Pro · Business", importable: true },
   // OpenAI's Sign in with ChatGPT: the plan asked on api.openai.com, with the agent's own instructions (#933)
   { agent: "chatgpt-api", name: "ChatGPT API", icon: "openai", plans: "Plus · Pro · Business", own: true,
@@ -12733,23 +12739,17 @@ const SUBS = [
   // alone, from 0.1.76 (siteChoices)
   { agent: "zcode", name: "ZCode (GLM Coding Plan)", icon: "zcode", plans: "Lite · Pro · Max · Team", own: true,
     sites: [["zai", "Z.ai", "z.ai"], ["zai_cn", "Z.ai China", "zchat.z.ai", "Z.ai China (国内)"], ["bigmodel", "BigModel (Zhipu)", "bigmodel.cn", "BigModel (智谱)"]] },
-  { agent: "workbuddy", name: "WorkBuddy (CodeBuddy)", icon: "workbuddy-color", plans: "Free · Pro", own: true, risk: true, riskNote: WORKBUDDY_RISK },
-  { agent: "workbuddy-ai", get name() { return t("WorkBuddy AI (international)"); }, icon: "workbuddy-color", plans: "Free · Pro", own: true, risk: true, riskNote: WORKBUDDY_RISK },
-  { agent: "commandcode-plan", name: "Command Code", icon: "commandcode", plans: "Go · Pro · GOAT · Max · Ultra", own: true, risk: true,
-    riskNote: "A Go plan account is used through Command Code's private interface, which Command Code may treat as a breach of its terms and ban the account for. Pro, Max and the other plans use its Provider API. Use a Go account you can afford to lose." },
+  { agent: "workbuddy", name: "WorkBuddy (CodeBuddy)", icon: "workbuddy-color", plans: "Free · Pro", own: true, risk: true },
+  { agent: "workbuddy-ai", get name() { return t("WorkBuddy AI (international)"); }, icon: "workbuddy-color", plans: "Free · Pro", own: true, risk: true },
+  { agent: "commandcode-plan", name: "Command Code", icon: "commandcode", plans: "Go · Pro · GOAT · Max · Ultra", own: true, risk: true },
   { agent: "qoder", get name() { return t("Qoder (international)"); }, icon: "qoder", plans: "Pro", own: true, risk: true,
-    hint: "For accounts on qoder.com, the international site.",
-    riskNote: QODER_RISK },
+    hint: "For accounts on qoder.com, the international site." },
   { agent: "qoder-cn", get name() { return t("Qoder CN"); }, icon: "qoder", plans: "Pro", own: true, risk: true,
-    hint: "For accounts on qoder.cn: signed in with an Alibaba Cloud account or a phone number.",
-    riskNote: QODER_RISK },
+    hint: "For accounts on qoder.cn: signed in with an Alibaba Cloud account or a phone number." },
   { agent: "devin", name: "Devin", icon: "devin", plans: "Pro · Enterprise", own: true },
-  { agent: "zed", name: "Zed", icon: "zed", plans: "Pro · Student · Business", own: true, risk: true,
-    riskNote: "Zed serves these models to its own editor; magpie signs requests as the editor would, which Zed may treat as third-party use and act on. Use an account you can afford to lose." },
-  { agent: "factory", name: "Factory", icon: "factory", plans: "Pro · Plus · Max", own: true, risk: true, importable: true,
-    riskNote: "Factory serves these models to its own Droid CLI; magpie signs requests as Droid would, which Factory may treat as third-party use and act on. Use an account you can afford to lose." },
-  { agent: "mimo-app", name: "Xiaomi MiMo", icon: "mimocode", plans: "Free · Starter · Plus · Pro · Ultra", own: true, risk: true,
-    riskNote: "Xiaomi serves these models to its own MiMo app; magpie signs requests as the app would, which Xiaomi may treat as third-party use and act on. Use an account you can afford to lose." },
+  { agent: "zed", name: "Zed", icon: "zed", plans: "Pro · Student · Business", own: true, risk: true },
+  { agent: "factory", name: "Factory", icon: "factory", plans: "Pro · Plus · Max", own: true, risk: true, importable: true },
+  { agent: "mimo-app", name: "Xiaomi MiMo", icon: "mimocode", plans: "Free · Starter · Plus · Pro · Ultra", own: true, risk: true },
   { agent: "kiro", name: "Kiro", icon: "kiro-color", plans: "Free · Pro · Pro+ · Power", own: true },
   // Google's sign-ins; Gemini CLI's own account is read too
   { agent: "gemini", name: "Gemini CLI", icon: "geminicli-color", plans: "Code Assist Standard · Enterprise", own: true },
@@ -12760,9 +12760,9 @@ const subOf = (agent) => {
   const own = SUBS.find((x) => x.agent === agent);
   const pl = pluginSubs().find((x) => x.agent === agent);
   if (own && pl && movedSub(agent)) {
-    const { name, icon, plans, risk, riskNote, hint, sites, importable } = own;
+    const { name, icon, plans, risk, hint, sites, importable } = own;
     // a moved Factory's imported API keys go to its plugin (factory_key.go)
-    return { ...pl, name, icon, plans, risk, riskNote, hint, sites, importable: importable || pl.importable, moved: true };
+    return { ...pl, name, icon, plans, risk, hint, sites, importable: importable || pl.importable, moved: true };
   }
   return own || pl;
 };
@@ -12820,10 +12820,6 @@ const accountToolsOpen = new Set(); // rows whose ⋯ is open
 
 // why no Antigravity account's usage is read (usageWithheld), and where to see it
 const AGY_NO_USAGE = "Reading it runs agy's /usage for the account, about a dozen calls to Google each time, and developers report that can get the account suspended. Run /usage in agy to see it.";
-// AGY_RISK: said before a first Antigravity account is used, the built-in's
-// or agy-cli's (WdBlink_ on X: an agy-cli account was suspended after use
-// from Claude Code); the CLI says provider.AntigravityRisk
-const AGY_RISK = "Google may suspend an Antigravity account it sees used from another agent. Use one you can afford to lose.";
 // hasLogins: the subscription has an account signed in already
 const hasLogins = (agent) => providers?.providers?.some((p) => p.account?.agent === agent && p.account.logins?.length);
 
@@ -13060,7 +13056,7 @@ function renderPluginAsk(sub) {
   }
   const q = signing.prompt;
   const form = el("form", "callback-form");
-  const why = el("span", "s why", flow.error || "");
+  const why = el("span", "s why", tHint(flow.error || ""));
   if (flow.state === "prompt" && q.type === "select") {
     tt.append(el("span", "n", inLang(q.messages, q.message)), why);
     const ch = el("div", "choices");
@@ -13273,7 +13269,7 @@ function renderSigning(sub) {
   if (signing.state === "method" || signing.state === "prompt" || signing.state === "key") return renderPluginAsk(sub);
   if (signing.state === "failed") {
     box.append(el("span", "mark", "!"));
-    tt.append(el("span", "n", t("Sign-in didn't finish")), el("span", "s", signing.error || ""));
+    tt.append(el("span", "n", t("Sign-in didn't finish")), el("span", "s", tHint(signing.error || "")));
     box.append(tt);
     const again = el("button", "text primary", t("Try again"));
     const o = { user: signing.forUser, proxy: signing.picked, linkOnly: signing.linkAsked };
@@ -13627,6 +13623,23 @@ function renderAccounts(a, p) {
       f.onclick = () => accountAction("login/forget", { agent: a.agent, user: l.user }, t("{user} removed", { user: l.user }));
       return f;
     };
+    // the one in use has Remove under its ⋯ too, with no switching it off
+    // first, for every subscription (canlee886 on X: Antigravity's had
+    // none while Grok's only one had): the next one goes first
+    // (forgetSideLogin, ForgetLogin's nextOnForget, #874, #4532). Codex's
+    // only one is signed out, as codex logout does; Claude Code's last it
+    // can be signed in to stays, as magpie never signs it out
+    // (SignedInError's Only)
+    const rmInUse = () => {
+      if (l.own || a.agent !== "codex" && a.agent !== "claude") return forgetOf(true);
+      if (a.agent === "codex" && !ls[1]) {
+        const out = el("button", "text quiet", t("Sign out"));
+        out.title = t("Signs Codex out of this account, as codex logout does");
+        out.onclick = () => forgetAsk("askSignOutLogin", a, l);
+        return out;
+      }
+      return a.agent === "codex" || ls.some((o) => o !== l && !o.token) ? forgetOf(t("{agent} is signed in to another of its accounts, and magpie forgets this one; the account itself is untouched", { agent: a.agentName })) : "";
+    };
     row.dataset.accountId = l.user;
     const dot = el("button", "dot tick");
     if (on) dot.append(svg(CHECK, 10, 2.2));
@@ -13694,10 +13707,8 @@ function renderAccounts(a, p) {
       const again = el("button", "text", t("Sign in again"));
       again.onclick = () => l.token ? startClaudeToken() : startSignIn(a.agent, false, undefined, { user: l.user });
       line.append(again);
-      // the one Claude Code is signed in to can't be forgotten (ForgetLogin)
-      if (!l.active) {
-        line.append(forgetOf());
-      }
+      // the one Claude Code is signed in to goes as rmInUse says
+      line.append(l.active ? rmInUse() : forgetOf());
     } else if (l.accessOnly && l.lapsed) {
       row.classList.add("signed-out");
       line.append(el("span", "using", t("Access expired")));
@@ -13714,36 +13725,24 @@ function renderAccounts(a, p) {
       // signed in to, kept so, and tried at its place in the order
       const signed = el("span", "using", l.paused ? t("Paused") : t("Signed in"));
       signed.title = t("{agent} is kept signed in to this account; requests through magpie go to the accounts in their order", { agent: a.agentName });
-      line.append(signed);
+      line.append(signed, rmInUse());
       if (on) line.append(makeFirst(l));
     } else if (l.active && tokenUsed) {
       // its sign-in still, under the setup-token Claude Code uses over it
       const signed = el("span", "using", l.paused ? t("Paused") : t("Signed in"));
       signed.title = t("{agent} is signed in to this account, but uses {user}'s setup-token over it", { agent: a.agentName, user: tokenUsed.user });
-      line.append(signed, swUse(t("Switch {agent} itself back to this account", { agent: a.agentName })));
+      line.append(signed, rmInUse(), swUse(t("Switch {agent} itself back to this account", { agent: a.agentName })));
     } else if (l.active) {
-      const using = el("span", "using", l.paused ? t("Paused") : back ? t("First for now") : several ? t("First") : t("In use"));
+      // First beside any other account, on or off, as the other's Make
+      // first says; In use alone (canlee886 on X: 使用中 beside 使用 read as
+      // two other words for 首选 and 设为首选)
+      const using = el("span", "using", l.paused ? t("Paused") : back ? t("First for now") : ls[1] ? t("First") : t("In use"));
       if (back && !l.paused) using.title = t("{user} was nearly used up, so magpie signed {agent} in to this one; it goes back to {user} once that has room again", { user: back.user, agent: a.agentName });
       // By weight it is only the one signed in to: the weights share the
       // conversations out, not the order (Wing8Aqua on X read First as the
       // account used most); drawRouting tells it the routing picked now
       else if (several && !l.paused) (list.onrouting = () => { const w = list.matches(".weighted"); using.textContent = t(w ? "Signed in" : "First"); w ? using.title = t("By weight, each new conversation goes to an account by its weight and stays there") : using.removeAttribute("title"); })();
-      line.append(using);
-      // a plugin's only account too, signed in through magpie: removed,
-      // the subscription left with none (forgetSideLogin, #874); with
-      // another there, that one is put first before (idy0013 on X)
-      if (a.agent === "qoder" || a.agent === "qoder-cn" || l.own || sub?.plugin && !ls[1]) {
-        line.append(forgetOf(l.own));
-      } else if (a.agent === "codex" && ls.length === 1) {
-        // Codex's only account: signed out, as codex logout does
-        const out = el("button", "text quiet", t("Sign out"));
-        out.title = t("Signs Codex out of this account, as codex logout does");
-        out.onclick = () => forgetAsk("askSignOutLogin", a, l);
-        line.append(out);
-      } else if (a.agent === "codex" || a.agent === "claude" && ls.some((o) => o !== l && !o.token)) {
-        // switched to another first, then removed (ForgetLogin, #4532)
-        line.append(forgetOf(t("{agent} is signed in to another of its accounts, and magpie forgets this one; the account itself is untouched", { agent: a.agentName })));
-      }
+      line.append(using, rmInUse());
     } else {
       const forget = forgetOf(true);
       if (l === back) {
@@ -13768,7 +13767,9 @@ function renderAccounts(a, p) {
         only.title = t("Kept access token only: requests through magpie use it until it expires; Codex itself isn't signed in to it, as Codex would renew it");
         line.append(forget, only);
       } else {
-        const use = el("button", "text", on ? t("Make first") : t("Use"));
+        // off or on, it puts the account first (putFirst), so it says so;
+        // its tick only turns it on beside the first
+        const use = el("button", "text", t("Make first"));
         use.title = on && byQuota ? firstNoteOf(p, l.user) : sub?.own ? t("The gateway uses this account first") : t("Sign {agent} in to this account", { agent: a.agentName });
         use.onclick = () => { use.classList.add("busy"); putFirst(a, p, l); };
         line.append(forget, use);
@@ -14029,10 +14030,14 @@ function quotaError(err, q) {
   if (bal) return bal;
   const agy = agyReason(err);
   if (agy) return agy;
-  // a plugin's own usage read failed: its first line (aqiu817/magpie-sensenova#1)
+  // a plugin's own usage read failed: its first line
+  // (aqiu817/magpie-sensenova#1), capped before a hint after " — ",
+  // which is said whole and in the reader's language (tHint)
   if (q?.pluginError) {
-    const why = String(err).split("\n")[0].trim();
-    if (why) return t("Allowance unavailable: {why}", { why: why.length > 160 ? why.slice(0, 159) + "…" : why });
+    const line = String(err).split("\n")[0].trim(), cut = line.lastIndexOf(" — ");
+    const [head, hint] = cut < 0 ? [line, ""] : [line.slice(0, cut), line.slice(cut)];
+    const why = (head.length > 160 ? head.slice(0, 159) + "…" : head) + hint;
+    if (why) return t("Allowance unavailable: {why}", { why: tHint(why) });
   }
   return t("Allowance unavailable — hover for why");
 }
@@ -15306,53 +15311,6 @@ function splitKeys(text) {
   }
   return out;
 }
-// restShown: a rest in force, or a rate limit or quota whose rest ended
-// before the limit did (r.notice, gateway.LimitNotice, @eachg0 on X):
-// shown till the time the vendor named, or, with none, till the gateway
-// drops it once the account or key answers again
-const restShown = (r) => !!r && (r.notice && !(Date.parse(r.until) > 0) || new Date(r.until) > Date.now());
-// a rest's line: why, till when, the vendor's words, Try now (#1869). A
-// notice says when the limit resets, or since when, and has no Try now:
-// nothing rests. The chip is the line (canlee886 on X, 12-04: agy's
-// "Third-party quota reached. Please switch to Gemini models…" beside
-// each model's chip made the account's row tall): the vendor's words, what
-// the rest means and what Try now does are its .hint lines, which rest
-// out of sight where there is hover and settingshints.js shows whole in
-// its card (.hint-row); a touch screen keeps the vendor's words in place.
-function restLineOf(r, model, title, name, lifted) {
-  const e = Date.parse(r.until) > 0, why = (r.status ? r.status + " " : "") + t(keyFail(r)), time = restBack(r.notice && !e ? r.at : r.until);
-  const s = el("span", "key-rest", r.notice ? (model ? model + " " : "") + t(e ? "{why} · resets at {time}" : "{why} since {time}", { why, time }) : (model ? t("{model} resting · {why} · back at {time}", { model, why, time }) : t("Resting · {why} · back at {time}", { why, time })) + (r.probed ? " · " + t("checked in the background, back as soon as it answers") : ""));
-  const go = el("button", "text key-unrest", t("Try now"));
-  go.onclick = async (e) => {
-    e.stopPropagation();
-    go.classList.add("busy");
-    try {
-      await api("gateway/unrest", { key: r.key });
-      lifted();
-      renderProviders();
-      status(t("{key} is asked again from the next request", { key: name }), "ok");
-    } catch (err) { go.classList.remove("busy"); statusErr(err); }
-  };
-  // its .hint lines: .key-rest-said, then .key-rest-why (what the rest
-  // means, and what Try now does)
-  const line = el("div", "key-rest-line hint-row", s), add = (c, x) => line.append(el("span", "hint key-rest-" + c, x));
-  if (r.error) add("said", r.error);
-  add("why", r.notice ? t(e ? "The gateway asks it again; this shows until the limit resets" : "The gateway asks it again; this shows until a request on it is answered") : title);
-  // a key reaches the card: a notice has no Try now to stop on
-  if (r.notice) s.tabIndex = 0;
-  else line.append(go), add("why", t("Ends the rest: the next request asks it again. Refused again, it rests again."));
-  return line;
-}
-
-const accountRestLines = (p, user) => {
-  const u = String(user).toLowerCase(), rs = p.accountRests?.[u] || [];
-  return rs.filter(restShown).map((r) => restLineOf(r, r.model, r.model ? t("Until then {model} goes to another account; its other models are used as before", { model: r.model }) : t("The gateway passes this account over until then, and tries the next one"), r.model ? r.model + " · " + user : user, () => p.accountRests[u] = rs.filter((x) => x !== r)));
-};
-
-// a key's rest, worded as the Routing page words a failure
-const KEY_FAIL = { rate: "rate limited", credit: "out of credit", quota: "quota used up", other: "failed", auth: "sign-in required", verify: "needs verification", refused: "refused (safety filter)", proxy: "proxy not reachable", slow: "slow to start", suspended: "suspended by the vendor" };
-// Rest.Rate: the vendor called it a rate limit
-const keyFail = (r) => r.why === "quota" && r.rate ? KEY_FAIL.rate : KEY_FAIL[r.why] || "failed";
 
 // protoPicker: which protocol a key works with. Some relays hand out one
 // key for Anthropic and another for OpenAI; a key set to one is used on
@@ -17072,11 +17030,14 @@ function balanceAmount(sub, v) {
 function balanceCurve(sub) {
   if (quotaRange === "off") return null;
   const tr = sub.balanceTrend;
-  if (!tr?.points?.length || tr.points.length < 2) return null;
+  if (!(tr?.points?.length > 1)) return null;
   const pts = tr.points.map((p) => ({ at: Date.parse(p.at), v: p.amount }));
   const box = el("div", "quota-curve balance-curve");
   const head = el("div", "qc-head");
-  const out = tr.runsOut ? Date.parse(tr.runsOut) : null;
+  // a balance read at zero or below is used up: said so, with no day it
+  // runs out on and no dashes ahead (nb5p on Discord), as balanceTrend
+  // leaves runsOut out then; a remote magpie before it may still send one
+  const last = pts[pts.length - 1], out = last.v > 0 && tr.runsOut ? Date.parse(tr.runsOut) : null;
   const pace = el("span", "qc-range");
   head.append(el("span", "", t("Balance over time")), pace);
   box.title = t("Solid: the balance as magpie read it. Dashed: a straight line fitted through it since the last top-up, carried on to where it runs out. Click to enlarge.");
@@ -17088,7 +17049,6 @@ function balanceCurve(sub) {
   const k = el("span", "qc-key");
   const sw = el("i");
   sw.style.background = "var(--c1)";
-  const last = pts[pts.length - 1];
   k.append(sw, el("span", "", t("Balance")), el("b", "", balanceAmount(sub, last.v)));
   k.title = [t("Latest readings:"), ...pts.slice(-8).reverse().map((p) => balanceAmount(sub, p.v) + " · " + quotaTimeText(p.at, Date.now()))].join("\n");
   legend.append(k);
@@ -17104,8 +17064,8 @@ function balanceCurve(sub) {
     for (const f of [0, 0.5, 1]) g.append(sv("line", { x1: 0, x2: W, y1: H - f * H, y2: H - f * H, class: "qc-grid" }));
     if (tr.fitFrom) {
       const from = Date.parse(tr.fitFrom), slope = (tr.fitNow - tr.fitStart) / (now - from || 1);
-      const end = out && x1 === out ? out : now;
-      g.append(sv("line", { x1: X(from), y1: Y(tr.fitStart), x2: X(end), y2: Y(tr.fitStart + slope * (end - from)), class: "qc-even bc-fit" }, { stroke: "var(--c1)" }));
+      // to x1: now, or where it runs out when the dashes reach that
+      g.append(sv("line", { x1: X(from), y1: Y(tr.fitStart), x2: X(x1), y2: Y(tr.fitStart + slope * (x1 - from)), class: "qc-even bc-fit" }, { stroke: "var(--c1)" }));
     }
     let d = "";
     for (let i = 0; i < pts.length; i++) {
@@ -17115,9 +17075,9 @@ function balanceCurve(sub) {
     }
     if (d) g.append(sv("path", { d, class: "qc-line" }, { stroke: "var(--c1)" }));
     if (x1 > now) g.append(sv("line", { x1: X(now), x2: X(now), y1: 0, y2: H, class: "qc-now" }));
-    pace.textContent = out ? t("Runs out {in} at this pace", { in: untilText(Math.max(out, now + 60e3)) }) : "";
+    pace.textContent = out ? t("Runs out {in} at this pace", { in: untilText(Math.max(out, now + 60e3)) }) : last.v > 0 ? "" : t("Used up");
     pace.title = out ? new Date(out).toLocaleString(intlLang()) : "";
-    g.setAttribute("aria-label", t("Balance over time") + (out ? " · " + pace.textContent : ""));
+    g.setAttribute("aria-label", t("Balance over time") + (pace.textContent && " · " + pace.textContent));
     axis.replaceChildren(el("span", "", quotaTimeText(x0, now)), el("span", "", quotaTimeText(x1, now)));
     box.hover = { x0, x1, lines: [{ label: t("Balance"), color: "var(--c1)", points: pts, text: (p) => balanceAmount(sub, p.v) }] };
   };
@@ -17828,7 +17788,7 @@ function asOfText(q, short = false) {
   const said = q.readWhenAsked || !q.readDeferred;
   const text = short ? t("As of {when}", { when: stamp(q.asOf) })
     : t(q.readWhenAsked ? "As of {when}" : q.readDeferred ? "As of {when} — not refreshed this time" : "As of {when} — couldn't be read just now", { when: new Date(q.asOf).toLocaleString(intlLang()) })
-      + (said && q.readError ? " · " + (agyReason(q.readError) || q.readError) : "");
+      + (said && q.readError ? " · " + (agyReason(q.readError) || tHint(q.readError)) : "");
   return q.windows?.some((w) => w.notReadSince || w.resetsAt && new Date(w.resetsAt).getTime() <= Date.now())
     ? text + " · " + t("A cached window has expired; current allowance is unknown") : text;
 }
@@ -21618,6 +21578,7 @@ function renderReplies(s, keep) {
   const c = segRow("claudeLeanRow", t("Short Claude system prompt"),
     t("A Claude subscription answers with the agent's own instructions as its system prompt, in place of Claude Code's, about 1K fewer tokens each request. Still the real Claude Code, but its requests look less like Claude Code's own, which can put the account more at risk"),
     onOff, s.claudeLeanPrompt ? "on" : "off", (v) => savePrefs({ ...keep, claudeLeanPrompt: v === "on" }));
+  modDraw("riskRow", () => import("./riskmark.js"), () => riskRow(c));
   // whether a Claude account past its plan is sent requests Anthropic
   // bills as extra usage (on unless turned off)
   const x = segRow("claudeExtraRow", t("Spend extra usage"),
@@ -21822,7 +21783,7 @@ function renderRedact(s, keep) {
   privacyModelRow(find, masking ? "" : why);
   const always = el("span", "static-pill" + (masking ? " on" : ""), masking ? t("Always on") : t("Off"));
   rowIn(find, t("Rules"), masking ? t("Keys, tokens, emails and numbers whose checksum adds up: patterns that are certain, checked on every request") : why, always).id = "maskRulesRow";
-  if (window.hideAccounts) rowIn(share, t("Hide accounts"), t("Email addresses, account names, and the names and addresses you gave providers are blurred on every page, for a screenshot to share"),
+  if (window.hideAccounts) rowIn(share, t("Hide accounts"), t("Email addresses, account names, and the addresses you gave providers are blurred on every page, for a screenshot to share"),
     onOff(window.hideAccounts.on(), (on) => { window.hideAccounts.set(on); renderSettings(); }));
   // what the last requests said, on Routing and Gateway (llxth1 on X);
   // off, the gateway keeps none of it (gateway/request_text.go)
@@ -24089,10 +24050,11 @@ function noteAccount(s) {
   s = s.trim();
   if (nameLike(s) && s.length <= 80 && !/[\n\r]/.test(s)) accountNames.add(s);
 }
-// providerWords: a provider's name the user wrote and the addresses they
-// gave it (/api/providers' hideWords), hidden with the accounts on every
-// page, labels too: many write an account or a quota into a provider's
-// name (canlee886 on X). providerWordsRead: a list of providers was read.
+// providerWords: the addresses the user gave a provider (/api/providers'
+// hideWords, canlee886 on X), hidden with the accounts on every page,
+// labels too. Never a provider's name, the user's own included: without
+// it no one can tell whose plan a row is (chen in #help, Routing's group
+// card). providerWordsRead: a list of providers was read.
 const providerWords = new Set();
 let providerWordsRead = false;
 // noteAccounts: an answer's user, account, route account (kind account),
@@ -24103,8 +24065,11 @@ function noteAccounts(x, depth = 0) {
   if (Array.isArray(x)) { for (const v of x) noteAccounts(v, depth + 1); return; }
   if (Array.isArray(x.providers) && Array.isArray(x.presets)) providerWordsRead = true;
   if (Array.isArray(x.hideWords)) for (const w of x.hideWords) {
-    if (typeof w !== "string" || !nameLike(w.trim()) || /[\n\r]/.test(w) || providerWords.has(w.trim())) continue;
-    providerWords.add(w.trim());
+    // never the provider's own name or id, whoever sent it (the versions
+    // that hid them sent both)
+    const v = typeof w == "string" && w.trim();
+    if (!v || !nameLike(v) || /[\n\r]/.test(w) || providerWords.has(v) || [x.name, x.id].includes(v)) continue;
+    providerWords.add(v);
     // learnt while hidden: what is drawn already is hidden afresh, once
     clearTimeout(noteAccounts.again);
     noteAccounts.again = setTimeout(() => window.hideAccounts?.again());
@@ -24160,8 +24125,8 @@ window.noteAccounts = noteAccounts;
   const at = (n) => n.includes("@"), byLength = (a, b) => b.length - a.length;
   const pattern = (ws) => ws.length ? new RegExp([...ws.filter(at).map(esc), EMAIL.source, ...ws.filter((n) => !at(n)).map(esc)].join("|"), "g") : EMAIL;
   // finder is the pattern of everything to hide now: an address, a name,
-  // a provider's own word; lean is a label's, an address and a provider's
-  // own word, never an account's name (#3656)
+  // a provider's own address; lean is a label's, an address and a
+  // provider's own address, never an account's name (#3656)
   function finder() {
     const own = [...providerWords], ns = [...new Set([...names(), ...own])].sort(byLength), key = ns.join("\n");
     if (key !== findKey) {
@@ -24233,6 +24198,7 @@ window.noteAccounts = noteAccounts;
   let masked = false;
   const page = (() => {
     const view = document.body;
+    const tipWrote = new WeakMap(); // an element → the tooltip it was given here
     function mask(root = view) {
       const all = finder(), reOf = (e) => e?.closest(NAMELESS) || e?.closest?.(LABELS) ? lean : all;
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), found = [];
@@ -24262,9 +24228,12 @@ window.noteAccounts = noteAccounts;
       // a tooltip, and a field's placeholder: a key's "sk-…abcd · paste a
       // new key to replace it" (#8165)
       for (const e of [root, ...root.querySelectorAll("[title], [placeholder]")]) for (const [a, d] of PII_ATTRS) {
-        // one masked already reads as an account too, its stars and all
+        // one masked already reads as an account too, its stars and all;
+        // one the page wrote again since (the panel's stage, each draw)
+        // is the page's text, masked anew
         const v = e.getAttribute?.(a);
-        if (!e.dataset || d in e.dataset || !v || e.closest(KEEP)) continue;
+        if (!e.dataset || !v || e.closest(KEEP)) continue;
+        if (d in e.dataset) { const w = tipWrote.get(e)?.[a]; if (w === undefined || w === v) continue; delete e.dataset[d]; }
         let out = "", last = 0;
         for (const m of hits(v, e.matches?.(TIPS) || e.closest?.(NAMELESS) ? lean : all, e)) {
           out += v.slice(last, m.index) + m[0].replace(m[0].includes("@") ? /[^@.]/g : /./gu, "•"); // a tooltip can't blur
@@ -24273,6 +24242,7 @@ window.noteAccounts = noteAccounts;
         if (!last) continue;
         e.dataset[d] = v;
         e.setAttribute(a, out + v.slice(last));
+        tipWrote.set(e, { ...tipWrote.get(e), [a]: e.getAttribute(a) });
       }
     }
     function unmask() {
@@ -24319,9 +24289,9 @@ window.noteAccounts = noteAccounts;
       const label = btn.querySelector("[data-t]");
       label.dataset.en = on ? "Accounts hidden" : "Hide accounts";
       label.textContent = t(label.dataset.en);
-      // and how to have them back, for one who never turned it on (#653)
-      btn.dataset.enTitle = on ? "Accounts are masked for a screenshot — click to show them"
-        : "Mask the accounts on every page — email addresses, account names, and the names and addresses you gave providers — for a screenshot to share";
+      // and how to have them back, for one who never turned it on (#653);
+      // off, the button's own data-tt, the one sentence its page wrote
+      btn.dataset.enTitle = on ? "Accounts are masked for a screenshot — click to show them" : btn.dataset.tt;
       btn.title = t(btn.dataset.enTitle);
     }
     page(cur().on);

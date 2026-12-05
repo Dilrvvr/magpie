@@ -23,7 +23,7 @@ magpie.plugin("routing", (ctx) => {
     <div class="row-head"><span class="label" data-t>Routing</span><span class="rt-livedot" aria-hidden="true"></span><span class="note" data-t>live, as the gateway decides</span><span class="grow"></span>
       <button class="text rt-togroups" type="button" id="rtToGroups" data-feature="groups"><span data-t>Routing groups</span> ›</button>
       <button class="text rt-toset" type="button" id="rtToSet"><span data-t>Settings</span> ›</button>
-      <button class="text rt-mask" id="rtMask" aria-pressed="false" data-tt="Mask the accounts on every page — email addresses, account names, and the names and addresses you gave providers — for a screenshot to share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.4 10.4 0 0 1 12 4c6.5 0 10 8 10 8a17.6 17.6 0 0 1-2.2 3.2M6.6 6.6C3.9 8.4 2 12 2 12s3.5 8 10 8a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M2 2l20 20"/></svg><span data-t>Hide accounts</span></button></div>
+      <button class="text rt-mask" id="rtMask" aria-pressed="false" data-tt="Mask the accounts on every page — email addresses, account names, and the addresses you gave providers — for a screenshot to share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.4 10.4 0 0 1 12 4c6.5 0 10 8 10 8a17.6 17.6 0 0 1-2.2 3.2M6.6 6.6C3.9 8.4 2 12 2 12s3.5 8 10 8a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M2 2l20 20"/></svg><span data-t>Hide accounts</span></button></div>
     <section class="rt" id="rt"></section>
     <div class="rt-more" id="rtMore"></div>
 `,
@@ -1042,6 +1042,9 @@ function routingPage(part) {
       // the vendor restricted the account itself (#1849): only its lifting,
       // which the vendor's appeal asks for, brings it back
       case "restricted": return t("The vendor restricted the account: it rests {d}, as only the vendor lifting the restriction brings it back. Appeal with the vendor; once it's lifted, try it again here", { d });
+      // disabled for the vendor's terms (Google's ToS suspension): out
+      // until the user tries it again or removes it, no time to wait out
+      case "disabled": return t("{vendor} disabled the account for its terms: it stays out until you try it again here or remove it. Appeal with {vendor} first", { vendor: rest.vendor || t("the vendor") });
       // an Azure key that answered before, refused 401: its subscription
       // disabled till its credit renews, asked in the background
       case "suspended": return t("Its key answered before, so the vendor has most likely suspended it (an Azure subscription out of credit): checked in the background, back as soon as it answers");
@@ -7857,11 +7860,15 @@ function routingPage(part) {
   // planFigure: a provider's figure on a group's row (groupQuota), as
   // the Routing page has its accounts: the bar is the plan's window
   // (planWindow: its credits, else its longest), and the words are every
-  // window in one short run (winsSay), one used up named first with when
-  // it is back (chen on Discord: "5h 0% left" beside "Weekly 9.1% left"
-  // and "10,201.61 / 13,630 credits left", a different window each row);
-  // the bar's own window used up is its empty bar and its figure. A
-  // wallet says its balance with no bar. Null with nothing to say.
+  // window in one short run (winsSay), one used up named after them with
+  // when it is back (chen on Discord: "5h 0% left" beside "Weekly 9.1%
+  // left" and "10,201.61 / 13,630 credits left", a different window each
+  // row). What is left, the number the bar shows, comes first, as the
+  // Routing page's rows and folds say it (chen in #help, v0.1.5692:
+  // "5h used up · Weekly used up · back in 3 d" read ahead of "3.94 / 20
+  // credits left"); the bar's own window used up is its empty bar and its
+  // figure. A wallet says its balance with no bar. Null with nothing to
+  // say.
   function planFigure(ws) {
     const has = ws.filter((w) => !w.text && !w.unlimited && (w.limit > 0 || w.used != null));
     if (has.length) {
@@ -7870,7 +7877,7 @@ function routingPage(part) {
       // (or the shortest, barShort, as barWindow)
       const w = has.reduce((a, b) => { const ha = windowHours(a), hb = windowHours(b); return (barShort ? hb < ha : hb > ha) || (hb === ha && leftOf(b) < leftOf(a)) ? b : a; });
       const out = has.filter((x) => x !== w && usedUp(x));
-      const text = [...out.map(spentSay), winsSay(has.filter((x) => !out.includes(x)))].filter(Boolean).join(" · ");
+      const text = [winsSay(has.filter((x) => !out.includes(x))), ...out.map(spentSay)].filter(Boolean).join(" · ");
       return { w, fill: Math.round(100 * leftOf(w)), text };
     }
     const bal = ws.find((w) => w.balance != null);
@@ -8577,6 +8584,7 @@ function routingPage(part) {
     gSmartAbort = null;
     gSmartFlow = null;
     if (gSmartBox) { gSmartBox.closing = null; gSmartBox.inert = false; gSmartBox.style.overflow = ""; for (const a of gSmartBox.folds || []) a.cancel(); gSmartBox.folds = []; gSmartBox.d = null; gSmartBox.drawn = null; }
+    gTry = null;
     gSmart = of ? { of, draft: { group: smartOf(of), current: true } } : {};
     smartText.value = "";
     smartMore.value = "";
@@ -8585,6 +8593,7 @@ function routingPage(part) {
     (of ? smartMore : smartText).focus({ preventScroll: true });
   }
   function closeSmart() {
+    gTry = null;
     gSmartAbort?.abort();
     gSmartAbort = null;
     if (gSmart?.of) {
@@ -8819,6 +8828,123 @@ function routingPage(part) {
       for (const c of box.children) if (!had.kept.has(c)) fade(c, 40);
     }
   }
+  // smartTry: "Try on recent requests" — the draft run over the
+  // requests the routing history kept (POST groups/replay, the gateway's
+  // own rule code, no model asked): where each would go, which no rule
+  // takes, which wait on the classifier or on words magpie doesn't keep
+  // (sunruichao on X). Asked once, a changed draft is tried again. Filled
+  // in place, as drafterPick, so the box isn't drawn again for it
+  let gTry = null;
+  function smartTry(g, d, of) {
+    const at = el("div", "rt-gsmart-try");
+    if (gTry && gTry.d !== d && gTry.on) tryRun(g, d, of, true);
+    at.fill = () => tryFill(at, g, d, of);
+    at.fill();
+    return at;
+  }
+  async function tryRun(g, d, of, drawing) {
+    const run = { d, on: true, busy: true, open: gTry?.open || false };
+    gTry = run;
+    if (!drawing) tryAgain();
+    try {
+      run.res = await api("groups/replay", { group: g, of: of || "" });
+    } catch (e) {
+      run.err = e.message;
+    }
+    run.busy = false;
+    if (gTry === run) tryAgain();
+  }
+  function tryAgain() {
+    const at = gSmartBox?.querySelector(".rt-gsmart-try");
+    if (!at?.fill) return;
+    const box = gSmartBox, from = box.getBoundingClientRect().height;
+    at.fill();
+    const to = box.getBoundingClientRect().height;
+    if (still() || Math.abs(to - from) < 1 || !box.isConnected) return;
+    box.style.overflow = "hidden";
+    const a = box.animate([{ height: from + "px" }, { height: to + "px" }], { duration: 240, easing: ENTER });
+    const free = () => { if (!box.closing) box.style.overflow = ""; };
+    a.finished.then(free, free);
+  }
+  function tryFill(at, g, d, of) {
+    const run = gTry?.d === d ? gTry : null, res = run?.res;
+    const kids = [];
+    if (!run || run.busy && !res) {
+      const b = el("button", "text rt-gtry-go", t(run?.busy ? "Trying…" : "Try on recent requests"));
+      b.type = "button";
+      b.disabled = !!run?.busy;
+      b.onclick = () => tryRun(g, d, of);
+      kids.push(b);
+    } else if (run.err) {
+      kids.push(el("div", "note err", run.err));
+    } else if (!res.requests) {
+      kids.push(el("div", "note", t("No recent requests to try it on")));
+    } else {
+      kids.push(el("div", "rt-gtry-hd", t(res.scope === "group" ? "This group's last {n} requests" : "Your last {n} requests", { n: fmtN(res.requests) })));
+      const list = el("ul", "rt-gtry-sum");
+      const pct = (n) => Math.max(1, Math.round((n / res.requests) * 100)) + "%";
+      const line = (lead, label, n, cls) => {
+        const li = el("li", cls || "");
+        if (lead) li.append(lead);
+        li.append(el("span", "mn", label), el("span", "n", fmtN(n)), el("span", "pc", pct(n)));
+        list.append(li);
+      };
+      for (const m of res.members || []) line(memberIcon(m.member), memberLabel(g, m.member), m.n);
+      if (res.fallback) {
+        const route = GROUP_ROUTE_OPTS.find(([id]) => id === (res.routing || ""));
+        line(res.fallbackTo ? memberIcon(res.fallbackTo) : null,
+          res.fallbackTo ? t("No rule: {m}", { m: memberLabel(g, res.fallbackTo) }) : t("No rule: {routing}, as requests come", { routing: route ? t(route[1]) : res.routing }), res.fallback, "fb");
+      }
+      if (res.decided) line(null, t("{m} decides as each request comes", { m: memberLabel(g, res.classifier) }), res.decided, "un");
+      if (res.unsure) line(null, t("Depends on words or folders magpie doesn't keep"), res.unsure, "un");
+      if (res.paused) line(null, t("Every member paused"), res.paused, "un");
+      kids.push(list);
+      const foot = el("div", "rt-gtry-foot");
+      const show = el("button", "text rt-gtry-show", t(run.open ? "Hide requests" : "Show requests"));
+      show.type = "button";
+      show.setAttribute("aria-expanded", String(!!run.open));
+      show.onclick = () => { run.open = !run.open; tryAgain(); if (run.open) at.querySelector(".rt-gtry-rows")?.animate([{ opacity: 0, transform: still() ? "none" : "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: ENTER }); };
+      foot.append(show, el("span", "note", t("Limits, rests and the cache can still move a request.")));
+      kids.push(foot);
+      if (run.open) kids.push(tryRows(g, res.rows || []));
+    }
+    at.replaceChildren(...kids);
+  }
+  // tryRows: each request tried, newest first: when, which agent, how
+  // long, then where it would go or what it waits on
+  function tryRows(g, rows) {
+    const ul = el("ul", "rt-gtry-rows");
+    const today = new Date().toDateString();
+    for (const r of rows) {
+      const li = el("li");
+      const at = new Date(r.time);
+      const when = at.toLocaleTimeString(intlLang(), { hour: "2-digit", minute: "2-digit", ...hourClock() });
+      li.append(el("span", "at", at.toDateString() === today ? when : at.toLocaleDateString(intlLang(), { month: "numeric", day: "numeric" }) + " " + when));
+      const what = [r.agent, fmtN(r.tokens || 0)];
+      if (r.effort) what.push(r.effort === "on" ? t("reasoning") : r.effort);
+      if (r.images) what.push(t("images"));
+      if (r.compact) what.push(t("compacting"));
+      if (r.sub) what.push(t("subagent"));
+      li.append(el("span", "what", what.join(" · ")));
+      const to = el("span", "to");
+      const why = [];
+      if (r.paused) why.push(t("every member paused"));
+      else if (r.unsure === "intent") why.push(t("{m} decides", { m: memberLabel(g, r.by) }));
+      else if (r.unsure === "words") why.push(t("rule {n} depends on the words", { n: r.rule }));
+      else if (r.unsure === "folder") why.push(t("depends on the folder"));
+      else if (r.use) {
+        to.append(memberIcon(r.use), el("span", "mn", memberLabel(g, r.use)));
+        why.push(r.held ? t("held in its turn") : t("rule {n}", { n: r.rule }));
+        if (r.said) why.push(t("{m} said then", { m: memberLabel(g, r.by) }));
+        if (r.named) why.push(t("{m} unavailable", { m: memberLabel(g, r.named) }));
+      } else if (r.named) why.push(t("rule {n}", { n: r.rule }), t("{m} unavailable", { m: memberLabel(g, r.named) })); // no member it names is served: the group's routing takes it
+      else why.push(t("no rule")); // held or not, the turn's first had none
+      to.append(el("span", "why", why.join(" · ")));
+      li.append(to);
+      ul.append(li);
+    }
+    return ul;
+  }
   function smartBox() {
     gSmartBox ||= el("div", "rt-gimport rt-gsmart");
     const box = gSmartBox, s = gSmart, d = s.draft;
@@ -8869,6 +8995,7 @@ function routingPage(part) {
     const acts = el("div", "acts");
     const parts = [];
     if (!d) {
+      gTry = null;
       smartText.setAttribute("aria-label", t("Smart create"));
       smartText.setAttribute("aria-placeholder", t("Say what you want, e.g.") + " " + t(SMART_EXAMPLES[0]));
       smartEg.k.textContent = t("Say what you want, e.g.");
@@ -8900,7 +9027,7 @@ function routingPage(part) {
           ideas.append(b);
         }
         parts.push(ideas);
-        acts.append(el("span", "grow"), button("Cancel", "", closeSmart), button("Draft it", "primary", () => askSmart(smartText.value)));
+        acts.append(drafterPick(), el("span", "grow"), button("Cancel", "", closeSmart), button("Draft it", "primary", () => askSmart(smartText.value)));
         parts.push(acts);
       }
       for (const p of parts) if (box.contains(p)) had.kept.add(p);
@@ -8944,6 +9071,7 @@ function routingPage(part) {
       for (const u of d.unmet) un.append(el("li", "", u));
       parts.push(un);
     }
+    parts.push(smartTry(g, d, s.of?.id));
     // a change, in words: the draft goes along (Smart edit's first, the
     // group as it is)
     const more = el("div", "rt-gsmart-change");
@@ -8968,8 +9096,8 @@ function routingPage(part) {
       }
       parts.push(ideas);
     }
-    if (d.model) acts.append(draftBy(g, d));
-    acts.append(el("span", "grow"), button("Cancel", "", closeSmart));
+    // the model it was drafted with, else (Smart edit's group as it is) the one that will draft it
+    acts.append(d.model ? draftBy(g, d) : drafterPick(), el("span", "grow"), button("Cancel", "", closeSmart));
     // the group as it is has nothing to allow yet
     if (!d.current) acts.append(button("Edit", "", editSmart), button(s.of ? "Allow and save" : "Allow and create", "primary rt-gsmart-ok", createSmart));
     if (d.model && d.missing && !s.busy) parts.push(el("div", "note err rt-gsmart-missing", t("{model}, picked to draft groups, isn't set up any more: its provider was removed or turned off, or no longer has it. {auto}, the automatic choice, drafted this one. Pick another model below.", { model: d.picked, auto: memberLabel(g, d.model) })));
@@ -8985,23 +9113,61 @@ function routingPage(part) {
   // Advanced's Group drafting (settings.GroupDraft), kept for every draft
   // after, and the last ask is drafted again with it
   function draftBy(g, d) {
+    return drafterButton(t("Drafted by {m}", { m: memberLabel(g, d.model) }), d.missing ? "" : d.picked || "", d.auto, (v) => pickDrafter(v, d));
+  }
+  // drafterPick: before anything is drafted, the model that will draft
+  // it, which the same picker changes (YALLFM on X: Drafted by showed
+  // only once a first draft was in). It is read from Settings
+  // (groupDraft, else Automatic's translateAuto, as draftModel chooses),
+  // so it comes into its place once they are read; nothing to draft
+  // with, nothing shown. Its holder (no box of its own) is filled again
+  // in place: the box isn't drawn again, which would take the focus
+  // from the words being typed
+  let gDrafterRead = null;
+  function drafterPick() {
+    const at = el("span", "rt-gsmart-pick");
+    at.style.display = "contents";
+    if (!prefs) {
+      gDrafterRead ||= loadSettings().catch(() => {}).finally(() => {
+        gDrafterRead = null;
+        drafterAgain();
+      });
+      return at;
+    }
+    const pick = prefs.groupDraft || "", gone = !!pick && pick === prefs.groupDraftMissing, auto = prefs.translateAuto || "";
+    const m = pick && !gone ? pick : auto;
+    if (m) at.append(drafterButton(t("Drafts with {m}", { m: memberLabel({}, m) }), gone ? "" : pick, auto, (v) => pickDrafter(v, null)));
+    return at;
+  }
+  function drafterAgain() {
+    const at = prefs && gSmartBox?.querySelector(".acts > .rt-gsmart-pick");
+    if (!at) return;
+    const had = at.contains(document.activeElement), now = drafterPick();
+    at.replaceWith(now);
+    if (had) now.querySelector("button")?.focus({ preventScroll: true });
+  }
+  function drafterButton(label, value, auto, onPick) {
     const b = el("button", "text rt-gsmart-by");
     b.type = "button";
     b.setAttribute("aria-haspopup", "menu");
-    b.append(el("span", "", t("Drafted by {m}", { m: memberLabel(g, d.model) })), svg(CHEV, 11, 1.6));
+    b.append(el("span", "", label), svg(CHEV, 11, 1.6));
     const opt = (x) => ({ value: x.id, label: x.name || x.id, note: x.providerName, icon: x.icon, group: x.providerName, ref: x.id, context: x.context, free: x.free, zero: x.zero });
     const subs = groups.groups.filter((x) => !x.hidden)
       .map((x) => ({ value: "group/" + x.id, label: x.name, note: "group/" + x.id, icons: groupIcons(x), group: ROUTING_GROUPS, ref: "group/" + x.id }));
-    b.onclick = (ev) => openPicker({ id: "", name: "", fields: [] }, { key: "groupDraft", label: "model", value: d.missing ? "" : d.picked || "",
-      options: [{ value: "", label: t("Automatic"), note: d.auto ? memberLabel(g, d.auto) : "", reset: true }, ...subs, ...newestFirst(groups.models).map(opt)],
-      onPick: (v) => pickDrafter(v, d) }, b, ev);
+    b.onclick = (ev) => openPicker({ id: "", name: "", fields: [] }, { key: "groupDraft", label: "model", value,
+      options: [{ value: "", label: t("Automatic"), note: auto ? memberLabel({}, auto) : "", reset: true }, ...subs, ...newestFirst(groups.models).map(opt)],
+      onPick }, b, ev);
     return b;
   }
+  // pickDrafter saves a pick (settings.GroupDraft). Made in a draft (d),
+  // the last ask is drafted again with it; made before one, the box says
+  // the model the first draft will be made with
   async function pickDrafter(v, d) {
-    if (v === (d.picked || "") && !d.missing) return;
+    if (d ? v === (d.picked || "") && !d.missing : prefs && v === (prefs.groupDraft || "") && prefs.groupDraft !== prefs.groupDraftMissing) return;
     try { if (!prefs) await loadSettings(); } catch (e) { return status(e.message, "err"); }
     await savePrefs({ ...prefsKeep(prefs), groupDraft: v });
     if ((prefs.groupDraft || "") !== v) return; // the save failed, and said so
+    if (!d) return drafterAgain();
     // drafted again with it, if nothing else was asked meanwhile
     const again = gSmart?.draft === d && !gSmart.busy ? gSmart.again : null;
     if (again) askSmart(again.text, again.before);

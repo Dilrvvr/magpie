@@ -2420,6 +2420,7 @@ async function info(id, key, strict, limit, quiet, signal, refresh) {
     options: { ...(cfg?.options ?? {}) },
     npm: cfg?.npm ?? md?.npm,
     api: cfg?.api ?? md?.api,
+    website: websiteOf(cfg?.website),
     // magpie's own field: the plugin serves a decision API (System One)
     // for this provider, asked at its base /systemone through its fetch
     decide: cfg?.decide === true,
@@ -2520,9 +2521,14 @@ async function info(id, key, strict, limit, quiet, signal, refresh) {
       // says so, handing back a list of its own (Symbol.for("magpie.fellBack")
       // on it: Command Code's Go table, ZCode's models)
       out.fellBack = (next === given.models && l.tried && !l.lastOk) || next?.[Symbol.for("magpie.fellBack")] === true
-      // why, as far as the host saw it: the editor says so rather than
-      // show the plugin's short defaults as if they were the account's
-      if (out.fellBack) out.listError = l.said || "the plugin couldn't get its vendor's list"
+      // why: the plugin's own words when it says them beside the mark
+      // (Symbol.for("magpie.fellBackWhy"): agy-cli's "agy isn't signed
+      // in"), else as far as the host saw it. The editor says so rather
+      // than show the plugin's short defaults as if they were the
+      // account's; the host's guess alone read as a failure while agy was
+      // still answering (DistantGuy on Discord).
+      const why = next?.[Symbol.for("magpie.fellBackWhy")]
+      if (out.fellBack) out.listError = (typeof why === "string" && why.trim()) || l.said || "the plugin couldn't get its vendor's list"
       out.models = Object.fromEntries(Object.entries(next ?? {}).map(([k, m]) => [k, hooked({ ...m, id: k, providerID: id })]))
       refusedLists.delete(k)
       listErrorsSaid.delete(`${h.spec}\n${id}\n${k}`)
@@ -2828,6 +2834,18 @@ function iconOf(a) {
   return ok(readJSON(path.join(dir, "package.json"))?.magpie?.icon)
 }
 
+// websiteOf is the provider's site a plugin gives magpie to show on its card.
+// Only an absolute https URL is carried to the GUI.
+function websiteOf(v) {
+  const s = typeof v === "string" ? v.trim() : ""
+  try {
+    const u = new URL(s)
+    return u.protocol === "https:" && u.hostname ? u.href : ""
+  } catch {
+    return ""
+  }
+}
+
 // concurrencyOf is how many requests the plugin says each of its accounts
 // takes at once, magpie's own field: the auth hook's maxConcurrency, else
 // package.json's magpie.maxConcurrency. A whole number over 0, else none
@@ -2959,6 +2977,7 @@ function rowOf(id, a, keys, stored, p, own) {
     name: p.name,
     npm: p.npm ?? "",
     api: p.api ?? "",
+    website: p.website ?? "",
     methods: methods(a.auth),
     single: a.auth.single === true,
     // its accounts can be brought in from a file (auth.import), and which
@@ -3797,10 +3816,12 @@ async function usageOf(provider, account, signal, printOnly = false, asked = fal
 
 // A usage reading may name the buttons its card shows (magpie's own field,
 // which OpenCode ignores):
-//   actions: [{ id ([a-z0-9_-]{1,40}), label, confirm? (asked before it runs) }]
+//   actions: [{ id ([a-z0-9_-]{1,40}), label, confirm? (asked before it runs),
+//     labels?, confirms? (the same words in the window's other languages,
+//     {"zh": "…", "zh-TW": "…", "ja": "…", "de": "…"}) }]
 // and the plugin runs one when the user clicks it, never on its own:
 //   auth.action(getAuth, provider, { id, signal }) → {
-//     message? (what came of it, shown on the card),
+//     message? (what came of it, shown on the card), messages? (by language),
 //     url? (an https page magpie opens in the browser after the click:
 //       the vendor's own page for what magpie doesn't do, as paying)
 //   }
@@ -3820,7 +3841,8 @@ function actionsOf(provider, key, a, list) {
       const id = typeof x?.id === "string" ? x.id : ""
       const label = typeof x?.label === "string" ? x.label.trim().slice(0, 40) : ""
       if (!ACTION_ID.test(id) || !label || out.some((o) => o.id === id)) continue
-      out.push({ id, label, confirm: typeof x.confirm === "string" ? x.confirm.trim().slice(0, 300) : "" })
+      const labels = inLanguages(x.labels, 40), confirms = inLanguages(x.confirms, 300)
+      out.push({ id, label, confirm: typeof x.confirm === "string" ? x.confirm.trim().slice(0, 300) : "", ...(labels ? { labels } : {}), ...(confirms ? { confirms } : {}) })
     }
   }
   cardActionIDs.set(provider + "\x00" + key, out.map((o) => o.id))
@@ -3846,7 +3868,8 @@ async function actionOf(provider, account, id, signal) {
   try {
     if (typeof r.url === "string" && new URL(r.url).protocol === "https:") url = new URL(r.url).href
   } catch {}
-  return { message: typeof r.message === "string" ? r.message.slice(0, 300) : "", url }
+  const messages = inLanguages(r.messages, 300)
+  return { message: typeof r.message === "string" ? r.message.slice(0, 300) : "", ...(messages ? { messages } : {}), url }
 }
 
 // ---- check-in ----------------------------------------------------------------

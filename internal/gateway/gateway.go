@@ -2595,6 +2595,12 @@ func unprefixed(id string) string {
 	if _, ok := provider.GroupFor(id); ok {
 		return id
 	}
+	// one of magpie's own aliases whose number names no model now stays
+	// the alias, so its refusal names what the menu asked for
+	// (menuStale), not "magpie-<number>"
+	if magpieAliasAsked(id) {
+		return id
+	}
 	return rest
 }
 
@@ -3329,6 +3335,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		sub, _ := subagentOf(r.Header)
 		probe := desktopProbe(body)
 		desktopCheck = probe
+		if probe {
+			// Desktop starting: the list it reads at its next start is
+			// what the gateway serves now
+			desktopListCheck()
+		}
 		var why string
 		asked, why = desktopMove(asked, body, claudeCodeAsks(r), sub != "")
 		move(asked, why)
@@ -3535,7 +3546,20 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			return
 		}
 		msg := unknownModel(r, call.Model, "")
-		if moved != nil && asked != call.Model {
+		if (agent == "claude-desktop" || agent == ScienceID) && moved == nil && magpieAliasAsked(asked) {
+			// Claude Desktop's or Science's menu, read before the model
+			// left magpie: said so, and the list magpie wrote for it
+			// brought up to date, rather than another model answering
+			// (fishstar on Discord)
+			app := "Claude Desktop"
+			if agent == ScienceID {
+				app = "Claude Science"
+			}
+			msg = menuStale(app, asked)
+			if agent == "claude-desktop" {
+				desktopListCheck()
+			}
+		} else if moved != nil && asked != call.Model {
 			// magpie put it on another model (Claude Desktop's moves), and
 			// that one is gone: name it, not the one the client asked for,
 			// which magpie serves (#6719: "magpie knows no model X; did
@@ -4238,7 +4262,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				switch {
 				case !s.blindTo(c.p.ID, c.model, in):
 					sees, seesAt = append(sees, c), append(seesAt, pl.order[i])
-				case in == nil:
+				case in == nil && !s.sightRefused(c.p.ID, c.model):
+					// one that has turned an image away is known not
+					// to see, whatever its list says (aaron0x10 on X)
 					unknown, unknownAt = append(unknown, c), append(unknownAt, pl.order[i])
 				}
 			}
@@ -5078,6 +5104,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				attemptBody, _ = textOnlyBody(from, body) // omit images in prior turns and tool results
 			}
 		}
+		if s.sightRefused(c.p.ID, c.model) && hasImage(from, attemptBody) {
+			// one that turned an image away, with nothing to describe it
+			// (else it was described above), is given its tool results'
+			// and earlier turns' images omitted, as one its list says is
+			// text-only is: a Codex session's screenshot in the history
+			// had every later turn refused (aaron0x10 on X). A new image
+			// stays, for it to turn away and the next to be asked
+			attemptBody, _ = textOnlyBody(from, attemptBody)
+		}
 		// a middleware's onProvider changes what this provider is sent
 		attemptBody = triedOn(r.Context(), c.p, c.model, attemptBody)
 		// the system prompt the user gave this model goes after the
@@ -5344,7 +5379,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// of them is back as Retry-After, for an agent that waits as
 			// told to ask then rather than at once
 			msg := fmt.Sprintf("%s (out of its allowance: not asked again before %s)", rested.said, heldClock(back, time.Now()))
-			held, heldBack, call.Status, call.Error = true, back, rested.Status, c.p.Name+": "+msg
+			held, heldBack, call.Status, call.Error = true, back, rested.Status, nameOnce(c.p, msg)
 			// the answer names who held it, as one asked would: a magpie
 			// using this one rests that model of it alone (remoteModelRest)
 			noteMember(hw, r, c.p, c.model)
@@ -5367,7 +5402,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				what = "out of its allowance"
 			}
 			msg := fmt.Sprintf("%s (%s: not asked again before %s)", said, what, heldClock(back, time.Now()))
-			held, heldBack, call.Status, call.Error = true, back, rested.Status, c.p.Name+": "+msg
+			held, heldBack, call.Status, call.Error = true, back, rested.Status, nameOnce(c.p, msg)
 			if wait := time.Until(back); wait > 0 {
 				hw.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
 			}
@@ -6017,6 +6052,14 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 					i--
 					continue
 				}
+			} else if _, current := textOnlyBody(from, attemptBody); !current {
+				// nothing describes them, and the images are a tool's or
+				// an earlier turn's: it is asked again with them omitted
+				// (sightRefused above), keeping its place (aaron0x10 on X)
+				try.Fail = failSight
+				s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+				i--
+				continue
 			}
 		}
 		if !floored && !hw.passing && hw.code() == 400 {
@@ -6285,6 +6328,28 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 			skipped = append(skipped, c.label()+": "+call.Error)
 			continue
+		}
+		if !last && !hw.passing && !hw.refused && imageRefused(hw.code(), hw.errBody()) && hasImage(from, attemptBody) {
+			// the model can't take the image it was sent, and nothing
+			// describes it (else it was asked again above): a 400 over
+			// the image, not the request, so the next candidate, which may
+			// see, is asked, and this one doesn't rest (it isn't retryable).
+			// CatPaw's text-only prompt refused a Codex screenshot, and the
+			// group ended there (aaron0x10 on X). Its other accounts hold
+			// the same model and aren't sent it; refuseSight keeps it from
+			// the next turn's new images (#756's pick)
+			if other == nil {
+				other = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
+			}
+			try.Fail = failSight
+			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
+			skipped = append(skipped, c.label()+": "+call.Error)
+			cands = append(cands[:i+1:i+1], notMates(cands[i+1:], c)...)
+			busyNow = slices.DeleteFunc(busyNow, func(b busyTry) bool { return b.c.p.ID == c.p.ID && b.c.model == c.model })
+			if i < len(cands)-1 {
+				continue
+			}
+			last = true
 		}
 		if !last && hw.failed() && failure(hw.code(), hw.errBody()) == failProxy {
 			// the proxy didn't take the connection: the request never got
@@ -6625,7 +6690,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 					other = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
 				}
 				rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
-				try.Fail, try.Rest = rest.Why, &rest
+				try.Fail, try.Rest = restFail(rest, hw.code(), hw.errBody()), &rest
 				s.trace.update(tr, func(t *Route) {
 					t.Tries[len(t.Tries)-1] = try
 					t.Order, t.Left = askUnlisted(t.Order, t.Left, c, nextW)
@@ -6713,7 +6778,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			} else {
 				rest = s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
 			}
-			try.Fail, try.Rest = rest.Why, &rest
+			try.Fail, try.Rest = restFail(rest, hw.code(), hw.errBody()), &rest
 			at := -1
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1], at = try, len(t.Tries)-1 })
 			if plain403 || words5xx != "" {
@@ -6771,7 +6836,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				try.Fail, try.Again = failureOf(c, hw.code(), hw.errBody()), wait.Milliseconds()
 				if lastSpent {
 					rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
-					try.Fail, try.Rest = rest.Why, &rest
+					try.Fail, try.Rest = restFail(rest, hw.code(), hw.errBody()), &rest
 				}
 				if isGroup {
 					// a plain provider's is told as the last one left
@@ -6867,7 +6932,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 					resort = &Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType}
 				}
 				rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
-				try.Fail, try.Rest = rest.Why, &rest
+				try.Fail, try.Rest = restFail(rest, hw.code(), hw.errBody()), &rest
 				s.trace.update(tr, func(t *Route) {
 					t.Tries[len(t.Tries)-1] = try
 					t.Order = append(slices.Clip(t.Order), nextW...)
@@ -6892,7 +6957,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// quotaHeld still holds keys alone, and autoReset lifts the
 			// rest of an account it spends a reset of
 			rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
-			try.Fail, try.Rest = rest.Why, &rest
+			try.Fail, try.Rest = restFail(rest, hw.code(), hw.errBody()), &rest
 		} else if last && !held && !hw.passing && hw.failed() && hw.code() == http.StatusTooManyRequests && !hw.turnedAway && try.Fail != failPrompt && failure(hw.code(), hw.errBody()) == failRate && vendorSaidWhen(hw.header, hw.errBody()) {
 			// the last one left is rate limited till a time its vendor
 			// named: it rests till then too, for the agent's retries to be
@@ -6901,7 +6966,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// X). A 429 naming no time rests nobody, as before: a relay's
 			// moment of saturation is asked again
 			rest := s.restAfterMarked(c, hw.code(), hw.header, hw.errBody(), hw.sharedPool)
-			try.Fail, try.Rest = rest.Why, &rest
+			try.Fail, try.Rest = restFail(rest, hw.code(), hw.errBody()), &rest
 		}
 		if !hw.passing && hw.code() == http.StatusTooManyRequests && hw.header.Get("Retry-After") == "" {
 			// the vendor said nothing of when: the agent is told when
@@ -7021,7 +7086,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// and nobody rests, as for that 400 sent before the 200
 			} else if lateRests(call.Error) {
 				rest := s.restAfter(c, call.Status, hw.header, []byte(call.Error))
-				try.Fail, try.Rest = rest.Why, &rest
+				try.Fail, try.Rest = restFail(rest, call.Status, []byte(call.Error)), &rest
 			}
 			if hw.looped == "" && !hw.refusedAfter {
 				// an upstream's error frame that named its status (#4855,
@@ -11344,7 +11409,8 @@ var leadingRejectedOptionalField = lazyre.New("(?i)^\\s*([a-z_]+)\\s+is\\s+(?:un
 // turned away: litellm's "'priority' is not supported for 'service_tier'
 // on this model" (#3978). The name after "for" is what separates this
 // from a value's refusal ("... is not supported with this model"),
-// which reaches the client as it came.
+// which reaches the client as it came. Read for the service tier alone:
+// another field's value named so is that value's refusal (#9114).
 var valueRejectedForField = lazyre.New("(?i)['\"\\x60][^'\"\\x60]{0,64}['\"\\x60]\\s+is\\s+(?:unsupported|not supported)\\s+for\\s+['\"\\x60]([a-z_]+)['\"\\x60]")
 
 // unsupportedFieldList is a vendor naming one or more fields it won't take
@@ -11405,9 +11471,15 @@ func unsupportedOptionalField(fault any, field string) bool {
 				return true
 			}
 		}
-		for _, match := range valueRejectedForField.FindAllStringSubmatch(v, -1) {
-			if match[1] == field {
-				return true
+		// Only the tier: the request does without one and a provider that
+		// turns away its value serves none (#3978). Any other field's
+		// value ("'1.5' is not supported for 'temperature'", #9114) is
+		// the value's refusal, and another value of it is still taken.
+		if field == tierField {
+			for _, match := range valueRejectedForField.FindAllStringSubmatch(v, -1) {
+				if match[1] == field {
+					return true
+				}
 			}
 		}
 		for _, match := range unsupportedFieldList.FindAllStringSubmatchIndex(v, -1) {
@@ -13570,13 +13642,14 @@ func upstreamDown(status int, body []byte) bool {
 // place, failed, as the Routing page words it: the vendor overloaded
 // (danzi002 on Discord: ChatGPT's 529 server_is_overloaded, on an
 // account with its allowance left, read as "quota used up" beside the
-// last account's usage limit), the agent's prompt turned away, or as
+// last account's usage limit; AutoClaw's 403 "high demand", 煮酒),
+// the agent's prompt turned away, or as
 // failure reads its status and words.
 func toldFail(o *Try) string {
 	switch {
 	case o.errType == turnedAwayErrType:
 		return failPrompt
-	case saidOverloaded(o.Status, string(wordsOf([]byte(o.Error)))):
+	case vendorOverloaded(o.Status, []byte(o.Error)):
 		return failOverloaded
 	}
 	return failure(o.Status, []byte(o.Error))

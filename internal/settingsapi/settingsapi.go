@@ -351,9 +351,6 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	// nor whether the routing groups' Tokens rows are shown, set by the
 	// row's own Hide this line and its row in General's Advanced alone
 	in.NoGroupTokens = cur.NoGroupTokens
-	// nor whether Providers' list has an Add provider at its foot, set by
-	// its row in General's Advanced alone
-	in.ProvidersFootAdd = cur.ProvidersFootAdd
 	// nor whether Routing's names open their settings, set by its row in
 	// General's Advanced alone
 	in.NoNameLinks = cur.NoNameLinks
@@ -484,11 +481,11 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.RedactModelAuto = cur.RedactModelAuto           // set on its own (masking)
 	in.RedactModelDir = cur.RedactModelDir             // set on its own (privacy-model's folder)
 	in.RedactModelDevice = cur.RedactModelDevice       // set on its own (privacy-model's device)
+	in.ImageReaderSystem = cur.ImageReaderSystem       // set on its own (image-reader's on and off)
 	in.RedactActions = cur.RedactActions               // set on their own (redact-actions)
 	in.RedactAllow = cur.RedactAllow                   // set on its own (redact-allow)
 	in.DisabledModels = cur.DisabledModels             // set on their own (disabled-models, #1867)
 	in.AgentTelemetryOff = cur.AgentTelemetryOff       // set on its own (agent-telemetry), which writes the agents' files
-	in.PrivacyNoticeSeen = cur.PrivacyNoticeSeen       // set on its own (privacy-notice), the window's card dismissed
 	// the request archive on this computer: the archive's switch while no
 	// S3 bucket or Azure Blob container, and its size in settings.json only
 	in.RequestArchiveLocal, in.RequestArchiveLocalMB = cur.RequestArchiveLocal, cur.RequestArchiveLocalMB

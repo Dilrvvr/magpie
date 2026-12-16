@@ -275,7 +275,6 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 		RedactRouteTo:           "fake/m1",
 	}
 	was.RedactModelOff, was.RedactModelAuto = true, true
-	was.PrivacyNoticeSeen = true // the window's privacy notice dismissed, settings/privacy-notice
 	was.DesktopSubagentEffort = "high"
 	was.DesktopIsolatedClaude, was.DesktopIsolatedClaudeChosen = true, true
 	was.ReplyModel = settings.ReplyMember // memberModel, its mirror, is kept with it
@@ -312,6 +311,7 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 	was.GroupDraft = "p/d"                            // Settings > Models' Advanced › Group drafting and Smart create's "Drafted by", sent by those alone
 	was.RedactModelDir = "/Volumes/models"            // Privacy's Advanced › models folder, moved by its own route
 	was.RedactModelDevice = "1"                       // Privacy's Advanced › the GPU the model runs on, set by its own route
+	was.ImageReaderSystem = true                      // Privacy's Advanced › Read images with a local model turned off, image-reader
 	was.Name = "Tokyo box"                            // Network and sharing's Advanced › Name, sent by its own row alone
 	was.Tunnels = true                                // Network and sharing's Advanced › Answer tunnels on this computer, settings/tunnels
 	was.LocalKey = true                               // Network and sharing's Advanced › Require a key on this computer, settings/localkey
@@ -348,8 +348,6 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 	was.TranslateOK = true    // the listings' Translate, and Translation's Automatic, each sent alone (freefcw on X)
 	// the Claude subscription's Advanced › Download Claude Code automatically, settings/claude-code-download
 	was.ClaudeCodeNoDownload = true
-	// General's Advanced Add button under the provider list, settings/providers-foot-add
-	was.ProvidersFootAdd = true
 	if err := settings.Save(was); err != nil {
 		t.Fatal(err)
 	}

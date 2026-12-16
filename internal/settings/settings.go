@@ -122,13 +122,6 @@ type Settings struct {
 	// /api/settings/group-tokens only; a save of the Settings page never
 	// changes it. Off means shown, as magpie opens.
 	NoGroupTokens bool `json:"noGroupTokens,omitempty"`
-	// ProvidersFootAdd brings back the Add provider button at the foot of
-	// Providers' list, which unrolls the add sheet there, under the list,
-	// beside the one at the page's head (chen on Discord, 12-16, who added
-	// in place at the list's end). Set by /api/settings/providers-foot-add
-	// only, Settings › General › Advanced; a save of the Settings page never
-	// changes it. Off, as magpie opens, has the head's button alone.
-	ProvidersFootAdd bool `json:"providersFootAdd,omitempty"`
 	// NoNameLinks makes the names that open their settings on Routing and
 	// Routing groups (a group's, a provider's, a model's: .rt-open in
 	// plugins/routing/client.js) plain words again: no underline, nothing
@@ -398,6 +391,13 @@ type Settings struct {
 	// such an image goes as written and the request's record says so.
 	RedactImagesOff    bool `json:"redactImagesOff,omitempty"`
 	RedactImagesStrict bool `json:"redactImagesStrict,omitempty"`
+	// ImageReaderSystem reads images with this system's own reader
+	// (Vision, Windows OCR, Tesseract; none in Docker) while a local one
+	// (PP-OCR, pii.DownloadOCR) is on disk: Settings › Privacy's "Read
+	// images with a local model" turned off (rigentei on X). Off, the
+	// default, a downloaded local model reads them, as it did before
+	// there was a switch. This computer's, as the download is.
+	ImageReaderSystem bool `json:"imageReaderSystem,omitempty"`
 	// RedactActions is what is done with a value of a kind (redact.Hit's
 	// Kind: API_KEY, EMAIL, a rule's own…) other than masking it, where
 	// the user chose: redact.Warn sends it as written and records it,
@@ -847,11 +847,6 @@ type Settings struct {
 	// NoUsageStats keeps which agents, providers and models magpie is
 	// used with out of that event, which then counts the user only.
 	NoUsageStats bool `json:"noUsageStats,omitempty"`
-	// PrivacyNoticeSeen: the window's one-time card of what those two send
-	// (and its two switches) was dismissed, so it never shows again
-	// (coldin04, Lovislexus and niyezaimenglima on X). Set only by its
-	// route, POST /api/settings/privacy-notice.
-	PrivacyNoticeSeen bool `json:"privacyNoticeSeen,omitempty"`
 	// AgentTelemetryOff turns off the telemetry of every agent with a
 	// switch for it, an agent found later too, over each agent's own
 	// Telemetry row (agent/telemetry_all.go; OipsAnthony on X). Set only
@@ -2578,6 +2573,7 @@ func (s *Settings) KeepOwn(cur Settings) {
 	s.RedactModelOff, s.RedactModelAuto = cur.RedactModelOff, cur.RedactModelAuto
 	s.RedactModelDir = cur.RedactModelDir       // a folder of this computer's
 	s.RedactModelDevice = cur.RedactModelDevice // a GPU of this computer's
+	s.ImageReaderSystem = cur.ImageReaderSystem // as PP-OCR's download is
 	s.ClaudeRunsMost = cur.ClaudeRunsMost
 	s.ClaudeCodeNoDownload = cur.ClaudeCodeNoDownload
 	s.RequestArchiveLocal, s.RequestArchiveLocalMB = cur.RequestArchiveLocal, cur.RequestArchiveLocalMB
@@ -3423,6 +3419,15 @@ func SetRedactModelDevice(device string) error {
 	defer lockFile()()
 	s := load()
 	s.RedactModelDevice = device
+	return save(s, false)
+}
+
+// SetImageReaderSystem keeps whether images are read by this system's
+// own reader while a local one is on disk (ImageReaderSystem).
+func SetImageReaderSystem(on bool) error {
+	defer lockFile()()
+	s := load()
+	s.ImageReaderSystem = on
 	return save(s, false)
 }
 

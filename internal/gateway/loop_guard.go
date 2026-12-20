@@ -24,7 +24,10 @@ import (
 // ones. Ordinary writing doesn't come near it, even when lines repeat:
 // code, a table, a list or a log differs from line to line in its names,
 // numbers and cells, and a unit with no word in it (a brace, a rule, a
-// row of 0x00 or of numbers) isn't counted at all. The cycle need not be exact,
+// row of 0x00 or of numbers) isn't counted at all, though numbers that
+// change from line to line, the cells of a table written a tag a line,
+// count as the different units they would be on their tags' line
+// (unitCycle.dataDistinct). The cycle need not be exact,
 // as the reporter's wasn't ("Here." "Produce." one round, "Final." or
 // "Producing." the next).
 // An exact cycle is found separately when old, different writing still
@@ -32,11 +35,12 @@ import (
 // At least 128 full units repeat a block at least four times. Numeric and
 // code-only lines must match too; progress past unitKept bytes counts.
 type loopGuard struct {
-	pending []byte // what came of an event not yet whole
-	think   unitRun
-	text    unitRun
-	args    blankRun
-	argLoop *argRepeatRun
+	pending  []byte // what came of an event not yet whole
+	think    unitRun
+	text     unitRun
+	args     blankRun
+	argLoop  *argRepeatRun
+	argLoops map[int]*argRepeatRun // Chat Completions tool_calls[].index > 0
 	// spoke: the reply has said something the agent acts on, a text or a
 	// call, which a reply asked again would say twice
 	spoke bool
@@ -396,6 +400,9 @@ func (g *loopGuard) feed(b []byte) (loopTrip, bool) {
 			break
 		}
 		ev := p[:end]
+		if (g.argLoop != nil || len(g.argLoops) > 0 || g.args.n > 0) && eventArgBoundary(ev) {
+			g.resetArgs()
+		}
 		think, text, args, raw := eventSays(ev)
 		p = p[end:]
 		if args != "" {
@@ -403,10 +410,7 @@ func (g *loopGuard) feed(b []byte) (loopTrip, bool) {
 				g.keep(p, own)
 				return loopTrip{blank: true, window: g.args.n}, true
 			}
-			if g.argLoop == nil {
-				g.argLoop = &argRepeatRun{}
-			}
-			if t, ok := g.argLoop.add(args, !raw); ok {
+			if t, ok := g.addArgLoop(ev, args, raw); ok {
 				g.keep(p, own)
 				return t, true
 			}
@@ -438,6 +442,166 @@ func (g *loopGuard) feed(b []byte) (loopTrip, bool) {
 	}
 	g.keep(p, own)
 	return loopTrip{}, false
+}
+
+func (g *loopGuard) resetArgs() {
+	g.args = blankRun{}
+	g.argLoop = nil
+	if len(g.argLoops) > 0 {
+		clear(g.argLoops)
+	}
+}
+
+func (g *loopGuard) argRun(idx int) *argRepeatRun {
+	if idx <= 0 {
+		if g.argLoop == nil {
+			g.argLoop = &argRepeatRun{}
+		}
+		return g.argLoop
+	}
+	if g.argLoops == nil {
+		g.argLoops = map[int]*argRepeatRun{}
+	}
+	r := g.argLoops[idx]
+	if r == nil {
+		r = &argRepeatRun{}
+		g.argLoops[idx] = r
+	}
+	return r
+}
+
+// addArgLoop feeds streamed tool-call arguments into argRepeatRun, isolating
+// parallel Chat Completions tool_calls[].index streams (#10808).
+func (g *loopGuard) addArgLoop(ev []byte, args string, raw bool) (loopTrip, bool) {
+	if !raw && bodyHas(ev, `"tool_calls"`) {
+		var trip loopTrip
+		var tripped, handled bool
+		if chatToolCallArgs(ev, func(idx int, piece string) bool {
+			handled = true
+			if t, ok := g.argRun(idx).add(piece, true); ok {
+				trip, tripped = t, true
+				return false
+			}
+			return true
+		}) && handled {
+			return trip, tripped
+		}
+	}
+	return g.argRun(0).add(args, !raw)
+}
+
+// eventArgBoundary reports whether ev starts or ends an Anthropic content
+// block or a Responses tool-call item so separate tool calls never share
+// streamed argument state (#10808). Only top-level JSON "type" is checked,
+// so literal marker text inside tool arguments cannot reset the guard.
+func eventArgBoundary(ev []byte) bool {
+	if !bodyHas(ev, "content_block_") && !bodyHas(ev, "output_item.") && !bodyHas(ev, "arguments.done") && !bodyHas(ev, "input.done") {
+		return false
+	}
+	_, data := eventPartsBytes(ev)
+	raw := trimJSON(data)
+	if len(raw) < 2 || raw[0] != '{' || !jsonCheck(raw) {
+		return false
+	}
+	var typRaw []byte
+	eachMember(raw, func(k, v []byte) bool {
+		if keyIs(k, "type") {
+			typRaw = v
+			return false
+		}
+		return true
+	})
+	if len(typRaw) == 0 || typRaw[0] != '"' {
+		return false
+	}
+	switch sseStr(typRaw) {
+	case "content_block_start", "content_block_stop",
+		"response.output_item.added", "response.output_item.done",
+		"response.function_call_arguments.done", "response.custom_tool_call_input.done":
+		return true
+	}
+	return false
+}
+
+// chatToolCallArgs visits each non-empty function.arguments piece in a Chat
+// Completions SSE event along with its tool_calls[].index.
+func chatToolCallArgs(ev []byte, fn func(idx int, args string) bool) bool {
+	_, data := eventPartsBytes(ev)
+	raw := trimJSON(data)
+	if len(raw) < 2 || raw[0] != '{' || !jsonCheck(raw) {
+		return false
+	}
+	var choicesRaw []byte
+	eachMember(raw, func(k, v []byte) bool {
+		if keyIs(k, "choices") {
+			choicesRaw = v
+			return false
+		}
+		return true
+	})
+	cs := trimJSON(choicesRaw)
+	if len(cs) < 2 || cs[0] != '[' {
+		return false
+	}
+	stop := false
+	eachElement(cs, func(el []byte) bool {
+		if stop || len(el) < 2 || el[0] != '{' {
+			return !stop
+		}
+		dRaw := trimJSON(memberOrNil(el, "delta"))
+		if len(dRaw) < 2 || dRaw[0] != '{' {
+			return true
+		}
+		calls := trimJSON(memberOrNil(dRaw, "tool_calls"))
+		if len(calls) < 2 || calls[0] != '[' {
+			return true
+		}
+		eachElement(calls, func(c []byte) bool {
+			if stop || len(c) < 2 || c[0] != '{' {
+				return !stop
+			}
+			var idxRaw, fnRaw []byte
+			eachMember(c, func(k, v []byte) bool {
+				switch {
+				case keyIs(k, "index"):
+					idxRaw = v
+				case keyIs(k, "function"):
+					fnRaw = v
+				}
+				return true
+			})
+			fnObj := trimJSON(fnRaw)
+			if len(fnObj) < 2 || fnObj[0] != '{' {
+				return true
+			}
+			piece := sseStr(memberOrNil(fnObj, "arguments"))
+			if piece == "" {
+				return true
+			}
+			if !fn(parseJSONInt(idxRaw), piece) {
+				stop = true
+				return false
+			}
+			return true
+		})
+		return !stop
+	})
+	return true
+}
+
+func parseJSONInt(v []byte) int {
+	v = trimJSON(v)
+	if len(v) == 0 {
+		return 0
+	}
+	n := 0
+	for _, c := range v {
+		if c < '0' || c > '9' {
+			return 0
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
 }
 
 // keep holds p, what is left unread, as pending: its own bytes when own
@@ -789,7 +953,7 @@ func (r *unitRun) end() (loopTrip, bool) {
 	}
 	r.stop, r.lettered = false, false
 	sum, ok := unitKeyHashBytes(raw)
-	r.cycle.addBytes(raw, ok)
+	r.cycle.addBytes(raw, ok, !ok && hasDigitBytes(raw))
 	if !ok {
 		r.resetCur()
 		return loopTrip{}, false
@@ -839,6 +1003,11 @@ func (r *unitRun) end() (loopTrip, bool) {
 		return loopTrip{}, false
 	}
 	if r.n < loopWindow {
+		return loopTrip{}, false
+	}
+	if r.cycle.dataDistinct(loopDistinct - len(r.counts)) {
+		// markup whose cells are numbers on lines of their own: the tags
+		// repeat, the data between them doesn't (rgb_cn on X)
 		return loopTrip{}, false
 	}
 	all := make([]*unitCount, 0, len(r.counts))
@@ -912,9 +1081,14 @@ func trimSpaceBytes(b []byte) []byte {
 // enough here: lines can share a prefix but change in their final cells.
 // Non-word units count too, so changing numbers or code-only lines break
 // the cycle rather than disappear from the comparison.
+//
+// data marks a unit with no word but a digit in it (a number, a price, a
+// date, 0x1f): left out of the low-diversity window like any unit with no
+// word, but a different one each time is progress (dataDistinct).
 type unitCycle struct {
 	ring  [loopWindow]uint64
 	words [loopWindow]bool
+	data  [loopWindow]bool
 	n     int
 }
 
@@ -924,18 +1098,75 @@ func (c *unitCycle) add(raw string, word bool) {
 		return
 	}
 	slot := c.n & loopWindowMask
-	c.ring[slot], c.words[slot] = fnv64aString(s), word
+	c.ring[slot], c.words[slot], c.data[slot] = fnv64aString(s), word, false
 	c.n++
 }
 
-func (c *unitCycle) addBytes(raw []byte, word bool) {
+func (c *unitCycle) addBytes(raw []byte, word, data bool) {
 	s := trimSpaceBytes(raw)
 	if len(s) == 0 {
 		return
 	}
 	slot := c.n & loopWindowMask
-	c.ring[slot], c.words[slot] = fnv64aBytes(s), word
+	c.ring[slot], c.words[slot], c.data[slot] = fnv64aBytes(s), word, data
 	c.n++
+}
+
+// dataDistinct says whether the last loopWindow units hold more than room
+// different data units (unitCycle.data). A line with a word and a number,
+// "<td>42</td>" or "1. Check it.", is a different unit for each number, so
+// a table or a list written that way is never among a few; written with
+// each number on a line of its own between tags ("<td>", "42", "</td>"),
+// only its tags were counted, and an HTML table, a JSX list or an XML
+// dump of numbers read as a loop of its tags (rgb_cn on X). Its numbers
+// count toward the different units here, as they would on the tags' line.
+// A loop's own lines with no word in them, a rule, a brace or the same
+// number, add one or none.
+func (c *unitCycle) dataDistinct(room int) bool {
+	if room < 0 {
+		return true
+	}
+	var seen [loopDistinct + 1]uint64
+	k := 0
+	for j := range min(c.n, loopWindow) {
+		slot := (c.n - 1 - j) & loopWindowMask
+		if !c.data[slot] {
+			continue
+		}
+		h := c.ring[slot]
+		i := 0
+		for i < k && seen[i] != h {
+			i++
+		}
+		if i < k {
+			continue
+		}
+		if k >= room {
+			return true
+		}
+		seen[k] = h
+		k++
+	}
+	return false
+}
+
+// hasDigitBytes says whether b has a digit in it.
+func hasDigitBytes(b []byte) bool {
+	for i := 0; i < len(b); {
+		if c := b[i]; c < utf8.RuneSelf {
+			if c >= '0' && c <= '9' {
+				return true
+			}
+			i++
+			continue
+		}
+		c, size := utf8.DecodeRune(b[i:])
+		if unicode.IsDigit(c) {
+			return true
+		}
+		i += size
+	}
+	return false
 }
 
 func (c *unitCycle) period() (int, int) {

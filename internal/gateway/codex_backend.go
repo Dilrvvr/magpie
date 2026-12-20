@@ -739,13 +739,23 @@ func leadFirst(scope, parent string, cands []candidate, pl planned) ([]candidate
 // are or escaped as \uXXXX, so an item with neither can't have that type.
 // Decoding every item cost a long Codex request about 560 KB each time.
 func hasSealedAgentMessage(body []byte) bool {
+	// every item is a slice of the body: with no agent_message in it, as
+	// written or through an escape, no item can be one, and its input
+	// isn't walked (~0.9 ms a 2 MB Codex turn, asked up to three times)
+	if !mayBeAgentMessage(body) {
+		return false
+	}
 	found := false
-	inputItems(body, func(raw []byte) bool {
+	sealedWalk(body, func(raw []byte) bool {
 		found = mayBeAgentMessage(raw) && sealedAgentItem(raw)
 		return !found
 	})
 	return found
 }
+
+// sealedWalk walks a body's input items for hasSealedAgentMessage; a test
+// counts its walks.
+var sealedWalk = inputItems
 
 // mayBeAgentMessage says raw, an input item, holds agent_message as it is
 // or a \u escape that could write one of its characters (mayEscapeASCII).
@@ -1858,6 +1868,8 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 		// one magpie sent: one magpie moved the turn to is no flag on
 		// the account (backendMovedTo)
 		servedOnlyMoved(out.Header(), codexAskedOf(r.Context()), modelOf(body))
+		// and in the stream's events (served_events.go)
+		codexEventsOnlyMoved(res, codexAskedOf(r.Context()), modelOf(body))
 		if r.Method == http.MethodPost && rest == "/responses" && streams && base == provider.CodexBase && res.StatusCode < 400 && res.Header.Get("Content-Type") == "" {
 			// the ChatGPT backend (and codexSocket over it) streams without
 			// saying so: keep text/event-stream even without holdWriter

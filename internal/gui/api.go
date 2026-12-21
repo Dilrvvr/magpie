@@ -51,6 +51,7 @@ import (
 	"github.com/yetone/magpie/internal/masking"
 	"github.com/yetone/magpie/internal/mcpauth"
 	"github.com/yetone/magpie/internal/middleware"
+	"github.com/yetone/magpie/internal/netfs"
 	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/notices"
 	"github.com/yetone/magpie/internal/plugin"
@@ -447,6 +448,10 @@ type stateJSON struct {
 	// #1505) that were read from their last good generation: the page
 	// tells the user once each
 	Recovered []lastgood.Note `json:"recovered,omitempty"`
+	// NetFS are magpie's folders on NFS, SMB or another network
+	// filesystem, where its SQLite files can be corrupted (netfs.Magpie,
+	// Linux only; kitemoon_X on X): the page tells the user once
+	NetFS []netfs.Mount `json:"netfs,omitempty"`
 	// Last: this is the state kept from the last read (laststate.go), for
 	// the page to draw while the fresh one is read
 	Last bool `json:"last,omitempty"`
@@ -1571,7 +1576,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 	// they came only with the settings, so the tabs showed English first
 	mux.HandleFunc("GET /boot.js", func(rw http.ResponseWriter, r *http.Request) {
 		s := settings.Load()
-		if isWeb(w) && s.WallpaperDir != "" {
+		if isWeb(w) && s.WallpaperDir != "" && !s.WallpaperOff {
 			rotateWallpaperDir()
 			s = settings.Load()
 		}
@@ -2277,6 +2282,10 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		}
 		if (in.Dock != cur.Dock || in.DockWindow != cur.DockWindow || in.DockNever != cur.DockNever) && onDock != nil {
 			onDock(in)
+		}
+		// the bird showing requests in flight, or not, from now
+		if in.TrayNoActivity != cur.TrayNoActivity && onTrayBusy != nil {
+			onTrayBusy()
 		}
 		// the cards the menu bar shows, any of them (TrayUsage is only the first),
 		// how often, with their logos or not (Claude's or Anthropic's), beside the bird or not, as
@@ -4732,6 +4741,7 @@ func state() stateJSON {
 		}
 	}
 	s.Recovered = lastgood.Recovered()
+	s.NetFS = netfsMounts()
 	return s
 }
 

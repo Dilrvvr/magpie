@@ -10670,13 +10670,9 @@ function drawEditor(p, presetID) {
     const bal = input(draft.balanceURL, "https://…/api/usage/token", "url");
     bal.classList.add("bal-url");
     bal.oninput = () => { draft.balanceURL = bal.value; balPath.placeholder = balanceFieldOf(bal.value); };
-    const method = segs([["", "GET"], ["POST", "POST"]], draft.balanceMethod === "POST" ? "POST" : "", (v) => { draft.balanceMethod = v; });
-    method.classList.add("bal-method");
-    method.setAttribute("role", "group");
-    method.setAttribute("aria-label", t("Balance request method"));
-    method.title = t("How the Balance URL is asked: GET, or POST with no body for a vendor that answers only a POST");
+    // its GET or POST goes before it, from quotagroups.js
     const balAsk = el("div", "pair bal-ask");
-    balAsk.append(method, bal);
+    balAsk.append(bal);
     if (p && !draft.balanceURL) import("./balfound.js").then(() => balFound(balAsk, p, draft, bal, () => balPath), () => {});
     balSlot.append(...field(t("Balance URL"), balAsk, t("Where the vendor tells what is left on the key, asked with it like a chat request; {key} in it or in a header is each key's own, for a vendor that takes the key in the URL (…?key={key}); shown on the Usage page")));
     const balPath = input(draft.balancePath, balanceFieldOf(draft.balanceURL));
@@ -10686,11 +10682,12 @@ function drawEditor(p, presetID) {
     const balPair = el("div", "pair");
     balPair.append(balPath);
     balSlot.append(...field(t("Balance field"), balPair, t("Where the amount is in the reply, e.g. data.balance; it can be a sum with + - * / and brackets, e.g. data.total / 500000 or (1 - credits.used / 70) %; \"$\" in front adds the sign, \"%\" after it shows a percent, with a bar; several, each with a label, go apart by \";\", e.g. 5h: a.used / a.cap %; $credits.left; a list's items are a.*.used, or a[status=active].used for those that match, put in sum(), max(), min() or count(); a path with \"@\" after it is a time (Unix seconds or milliseconds, or a date), shown as its date, e.g. Reset: quota.resetsAt@; an amount the reply hasn't shows \"—\" and the others still show")));
-    // Quota groups, a custom provider's, from quotagroups.js
+    // Quota groups, a custom provider's, and Read balance every
+    // (provider.BalanceEvery) before them, from quotagroups.js
     const qg = el("i");
     qg.hidden = 1;
     balSlot.append(qg);
-    import("./quotagroups.js").then(() => { if (qg.isConnected && draft) { if (p) balanceCheck(p, balPair); custom ? qg.replaceWith(...quotaGroupFields(p)) : qg.remove(); } }, () => {});
+    import("./quotagroups.js").then(() => { if (qg.isConnected && draft) { balanceMethodSeg(draft, bal); balanceEveryRow(draft, p, qg); if (p) balanceCheck(p, balPair); custom ? qg.replaceWith(...quotaGroupFields(p)) : qg.remove(); } }, () => {});
   }
 
   const bar = el("div", "bar");
@@ -10751,7 +10748,7 @@ function drawEditor(p, presetID) {
     if (p?.takesListOff) body.listOff = !!draft.listOff;
     if (p) { body.match = draft.match; body.fallback = draft.fallback; body.unlisted = draft.unlisted; Object.assign(body, self.mediaHidden?.(draft)); body.noModels = noneChosen(); body.bestInFamily = bestChosen(); body.freeOnly = freeChosen(); body.modelPrefs = modelPrefsOfDraft(); Object.assign(body, routingOfDraft(p)); }
     body.searches = !!draft.searches && searchable();
-    for (const k of ["libraryMCP", "libraryShared", "connectAgents", "reportAgents", "mediaURL", "mediaAPI", "quotaGroups", "streamOff", "streamOnly"]) if (draft[k] != null) body[k] = draft[k];
+    for (const k of ["libraryMCP", "libraryShared", "connectAgents", "reportAgents", "mediaURL", "mediaAPI", "quotaGroups", "balanceEvery", "streamOff", "streamOnly"]) if (draft[k] != null) body[k] = draft[k];
     body.pinUpstream = !!draft.pinUpstream;
     if (twoKeyHeaders()) body.authHeader = draft.authHeader || "";
     body.unredacted = !!draft.unredacted;
@@ -12453,7 +12450,7 @@ const ROUTINGS = [
   // picked as Use before expiry picks, kept as Until used up keeps
   // (guhailin3 on X; routes.PaceDrain)
   ["pace-drain", "Before expiry, one by one", "Requests go to the subscription with the most left per hour until it is lost, as Use before expiry picks, and stay on it until it is used up or fails; then the next is picked the same way."],
-  ["rotate", "In turn", "Each message you send goes to the next one, round the list; the agent's tool calls for it stay on the same one. A move costs some prompt cache; with Stays on Session, a whole conversation stays on one instead."],
+  ["rotate", "In turn", "Each message you send goes to the next one, round the list; its tool calls stay on the same one. A move costs some prompt cache, so with Stays on Auto a DeepSeek conversation stays while DeepSeek has it cached; on Session, every conversation stays."],
   ["usage", "Least used first", "Each request goes to the one used least: a subscription by the share of its allowance used, a key by the tokens it served in the last hours."],
   ["pace", "Use before expiry", "Each request goes to the subscription with the most left per hour until it is lost, at its reset or as credits expire, counting no more than its five hours still let through before they renew; one at 90% of its five hours waits until the others can't answer, a week at 90% is still spent before its reset. A key goes by the tokens it served in the last hours."],
   ["weight", "By weight", "Requests spread over the keys or accounts by the weight set beside each: one weighing 3 takes three requests for every one weighing 1 takes, evenly over a few requests. One that fails is passed over while it rests, and the others share its requests; a conversation stays with it as Stays says."],
@@ -12467,7 +12464,7 @@ const drawRotFig = (b, on, a) => (b.hidden = !on) ? b.replaceChildren() : (drawR
 // (plugins/rotation): off, their options leave the page (data-feature),
 // and Smart is left — one in use keeps it on. A group's own ones are
 // added by the routing plugin (routing/client.js GROUP_ROUTE_OPTS).
-const ROTATION = new Set(["order", "drain", "pace-drain", "rotate", "usage", "pace", "weight", "free", "fast"]);
+const ROTATION = new Set(ROUTINGS.map((r) => r[0]).filter(Boolean));
 // jsRoutings: the routings JS gateway plugins serve now ("<plugin>/<name>",
 // plugins/middleware's: the state's jsRoutings, which the Routing and
 // Plugins pages' own reads bring up to date too), and saved, a routing

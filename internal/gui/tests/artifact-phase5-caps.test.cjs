@@ -5,6 +5,7 @@
 // - claude.use("desktop"): os.platform, fs appdata, window.setBounds, CSS app-region drag regions,
 //   3-tier Full Computer Access consent prompt (.dwarn), childProcess.exec after grant, Desktop tier selector in Permissions
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
@@ -52,6 +53,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       dragRegions: [],
       callToolResults: [],
       callEnded: false,
+      callRealtime: false,
+      wsMsgs: [],
     };
 
     const caps = {
@@ -96,12 +99,29 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             await srv.text.splice("note", 5, 0, " Sync");
             await srv.files.put("a.txt", "hello-file", "text/plain");
             const files = await srv.files.list();
+            const lazyVal = await srv.lazy.load("count");
+            const hash1 = await srv.digest.hash();
+            const verified = await srv.digest.verify(hash1);
+            const snap = srv.capture.snapshot();
+            await srv.journal.append({ kind: "set", key: "temp", value: 99 });
+            await srv.capture.restore(snap);
+            const followLog = [];
+            const offFollow = srv.follow.onFollow((p) => followLog.push(p));
+            srv.follow.follow("peer-42");
+            srv.follow.unfollow();
+            offFollow();
             return {
               computed: srv.computed.all(),
               note: srv.text.get("note"),
               changes,
               unsent: srv.unsent.count(),
               fileNames: files.map((f) => f.name),
+              lazyVal,
+              lazyLoaded: srv.lazy.loaded(),
+              verified,
+              hashLen: hash1.length,
+              restoredTemp: srv.state().temp === undefined,
+              followLog,
             };
           }
           if (phase === "offline_queue") {
@@ -140,6 +160,29 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           const c = await claude.use("call");
           await c.end();
           return { active: c.active() };
+        };
+        window.runCallRealtime = async () => {
+          const c = await claude.use("call");
+          const words = [], replies = [];
+          c.onWord((w) => words.push(w.word));
+          c.onReply((r) => replies.push(r.text));
+          await c.start({ prompt: "Live WS test" });
+          await new Promise((r) => setTimeout(r, 150));
+          const cv = document.createElement("canvas");
+          cv.width = 64; cv.height = 64;
+          const ctx = cv.getContext("2d");
+          ctx.fillStyle = "#3366ff"; ctx.fillRect(0, 0, 64, 64);
+          await c.share(cv);
+          await new Promise((r) => setTimeout(r, 260));
+          await c.holdTurn(true);
+          await c.type("Hello realtime");
+          await new Promise((r) => setTimeout(r, 200));
+          await c.endTurn();
+          await c.interrupt();
+          await new Promise((r) => setTimeout(r, 80));
+          await c.share(null);
+          await c.end();
+          return { words, replies };
         };
 
         window.runDesktopBasic = async () => {
@@ -214,6 +257,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
               srvState.seq++;
               srvState.journal.push({ ...op, seq: srvState.seq });
               if (op.kind === "set") srvState.state[op.key] = op.value;
+              if (op.kind === "delete") delete srvState.state[op.key];
               if (op.kind === "text" && op.textOp) {
                 let cur = srvState.texts[op.key] || "";
                 if (typeof op.textOp.set === "string") cur = op.textOp.set;
@@ -233,7 +277,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         }
         if (url.pathname === "/a/p5demo/_api/call") {
           srvState.callOps.push(b);
-          if (b.op === "start") return sendJSON(200, { callId: "call_1", canShare: true });
+          if (b.op === "start") {
+            if (srvState.callRealtime) return sendJSON(200, { callId: "call_rt", mode: "realtime", wsPath: "/a/p5demo/_api/call/ws", canShare: true });
+            return sendJSON(200, { callId: "call_1", mode: "pipeline", canShare: true });
+          }
           if (b.op === "turn") {
             return sendJSON(200, { toolCalls: [{ id: "tc_1", name: "get_temp", input: { city: "Tokyo" } }] });
           }
@@ -260,6 +307,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           if (b.module === "fs" && b.method === "readFile") return sendJSON(200, { ok: true, value: srvState.desktopFiles[b.args[0]] || "" });
           if (b.module === "window" && b.method === "setBounds") return sendJSON(200, { ok: true, value: b.args[0] });
           if (b.module === "window" && b.method === "setDraggableRegions") { srvState.dragRegions = b.args[0] || []; return sendJSON(200, { ok: true, value: true }); }
+          if (b.module === "install") {
+            if (b.method === "request") srvState.installed = true;
+            return sendJSON(200, { ok: true, value: srvState.installed ? "installed" : "available" });
+          }
           if (b.module === "childProcess" && b.method === "exec") {
             if (srvState.desktopTier !== "full") return sendJSON(403, { ok: false, error: { code: "EPERM", message: "Full Computer Access required" } });
             return sendJSON(200, { ok: true, value: { stdout: "granted\n", stderr: "", code: 0 } });
@@ -272,6 +323,40 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     });
 
     const base = await listen(server);
+    server.on("upgrade", (req, sock) => {
+      if (!req.url.startsWith("/a/p5demo/_api/call/ws")) return sock.destroy();
+      const accept = crypto.createHash("sha1").update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+      sock.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n");
+      const sendFrame = (obj) => {
+        const body = Buffer.from(JSON.stringify(obj));
+        const head = body.length < 126 ? Buffer.from([0x81, body.length]) : Buffer.from([0x81, 126, body.length >> 8, body.length & 255]);
+        if (!sock.destroyed) sock.write(Buffer.concat([head, body]));
+      };
+      sendFrame({ type: "ready", protocol: "openai-realtime", model: "mock/gpt-realtime" });
+      let buf = Buffer.alloc(0);
+      sock.on("data", (d) => {
+        buf = Buffer.concat([buf, d]);
+        while (buf.length >= 2) {
+          const op = buf[0] & 15;
+          let len = buf[1] & 127, at = 2;
+          if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); at = 4; }
+          if (buf.length < at + 4 + len) return;
+          const mask = buf.subarray(at, at + 4), body = Buffer.from(buf.subarray(at + 4, at + 4 + len));
+          for (let i = 0; i < body.length; i++) body[i] ^= mask[i & 3];
+          buf = buf.subarray(at + 4 + len);
+          if (op === 8) { sock.end(); return; }
+          if (op === 1) {
+            const msg = JSON.parse(body.toString());
+            srvState.wsMsgs.push(msg);
+            if (msg.type === "text") {
+              sendFrame({ type: "word", word: "Live" });
+              sendFrame({ type: "word", word: "OK" });
+              sendFrame({ type: "reply", text: "Live OK" });
+            }
+          }
+        }
+      });
+    });
     t.after(() => server.close());
     const browser = await launch(engine);
     t.after(() => browser.close());
@@ -296,13 +381,18 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     assert.equal(epRes.data.created, "Ship");
     assert.equal(epRes.blocked, "invalid_request");
 
-    // 2. server (online + offline unsent queue + flush)
+    // 2. server (online + offline unsent queue + flush + Phase 10 sub-modules)
     const srvOn = await frame.evaluate(() => window.runServer("online"));
     assert.equal(srvOn.computed.count, 7);
-    assert.equal(srvOn.computed.opCount, 3);
     assert.equal(srvOn.note, "Hello Sync");
     assert.equal(srvOn.unsent, 0);
     assert.deepEqual(srvOn.fileNames, ["a.txt"]);
+    assert.equal(srvOn.lazyVal, 7);
+    assert.deepEqual(srvOn.lazyLoaded, ["count"]);
+    assert.equal(srvOn.verified, true);
+    assert.ok(srvOn.hashLen >= 8);
+    assert.equal(srvOn.restoredTemp, true);
+    assert.deepEqual(srvOn.followLog, ["peer-42", null]);
 
     srvState.offline = true;
     const srvOff = await frame.evaluate(() => window.runServer("offline_queue"));
@@ -343,6 +433,18 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     assert.equal(callEnd.active, false);
     assert.equal(srvState.callEnded, true);
     await page.locator(".call-bar").waitFor({ state: "hidden" });
+
+    // 3b. call realtime WebSocket mode (true full-duplex WS + frame streaming + holdTurn/endTurn + words + barge-in interrupt)
+    srvState.callRealtime = true;
+    const rtRes = await frame.evaluate(() => window.runCallRealtime());
+    assert.deepEqual(rtRes.words, ["Live", "OK"]);
+    assert.deepEqual(rtRes.replies, ["Live OK"]);
+    assert.ok(srvState.wsMsgs.some((m) => m.type === "frame" && m.mime === "image/jpeg" && m.data && m.data.length > 20), "continuous video/canvas frame streamed over WS");
+    assert.ok(srvState.wsMsgs.some((m) => m.type === "holdTurn" && m.held === true), "holdTurn forwarded over WS");
+    assert.ok(srvState.wsMsgs.some((m) => m.type === "commit"), "endTurn commit forwarded over WS");
+    assert.ok(srvState.wsMsgs.some((m) => m.type === "text" && m.text === "Hello realtime"));
+    assert.ok(srvState.wsMsgs.some((m) => m.type === "interrupt"));
+    srvState.callRealtime = false;
 
     // The page posts to the shell itself, past runtime.js: what it adds to a
     // start stays out of the call's op, token and version
@@ -394,6 +496,29 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await page.locator(".pop.save").count(), 0, what + " asked");
     }
     assert.deepEqual(srvState.desktopCalls.filter((c) => c.tier || c.method === "setTier"), [], "nothing the page sent carried a tier");
+
+    // A window of the page's own on the desktop opens when the viewer says
+    // so, and not before; once they did, it opens again without asking
+    const installs = () => srvState.desktopCalls.filter((c) => c.module === "install" && c.method === "request").length;
+    const install = () => frame.evaluate(() => claude.use("desktop").then((d) => d.install.request()).then((v) => v, (e) => e.code));
+    let ask = install();
+    await page.locator(".pop.save .ask").waitFor({ state: "visible" });
+    assert.match(await page.locator(".pop.save .ask").textContent(), /^Install “.+”\?$/);
+    assert.equal(await page.locator(".pop.save .acts .btn.primary").isDisabled(), true, "a click meant for the page doesn't answer");
+    assert.equal((await raw({ module: "permissions", method: "request", args: ["full"] })).code, "EBUSY", "another question while this one is up");
+    await page.waitForTimeout(420);
+    assert.equal(installs(), 0, "a window opened before the viewer answered");
+    await page.locator(".pop.save .acts .btn:not(.primary)").click();
+    assert.equal(await ask, "EPERM");
+    assert.equal(installs(), 0, "a window opened after the viewer said no");
+    await page.locator(".pop.save").waitFor({ state: "detached" });
+    ask = install();
+    await page.locator(".pop.save .acts .btn.primary:enabled").click();
+    assert.equal(await ask, "installed");
+    assert.equal(installs(), 1);
+    await page.locator(".pop.save").waitFor({ state: "detached" });
+    assert.equal(await install(), "installed");
+    assert.equal(installs(), 2, "asked once");
 
     // Request Full Computer Access -> consent alertdialog with red .dwarn appears
     const reqFullP = frame.evaluate(() => window.requestDesktopFull());

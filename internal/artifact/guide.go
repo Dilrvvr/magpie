@@ -23,7 +23,7 @@ Who views it: a page opens on this computer, from magpie, and its viewer is its 
 
 Values from db, a model's answer or a file are never markup: set them with textContent, or escape & < > " ' before they join HTML.
 
-Offline bundled libraries (served from magpie, no internet required): /a/_libs/chart.js (Chart / MagpieChart), /a/_libs/grid.js (MagpieGrid), /a/_libs/mermaid.js (mermaid / MagpieMermaid), /a/_libs/marked.js (marked / MagpieMarked), plus /a/_libs/manifest.json (and any extra scripts placed in ~/.magpie/artifacts/_libs/).
+Offline bundled libraries (served from magpie, no internet required): /a/_libs/react.js (React 18), /a/_libs/react-dom.js (ReactDOM 18), /a/_libs/jsx.js (Sucrase JSX/TSX/TypeScript compiler + auto-runner for <script type="text/tsx|text/jsx|text/babel"> + LucideReact proxy), /a/_libs/tailwind.js (Twind Tailwind v3 live utility CSS), /a/_libs/lucide.js (Lucide icons), /a/_libs/d3.js (D3 v7), /a/_libs/three.js (Three.js r170), /a/_libs/katex.js + /a/_libs/katex.css (KaTeX math), /a/_libs/chart.js (Chart.js 4.5), /a/_libs/grid.js + /a/_libs/grid.css (Grid.js 5), /a/_libs/mermaid.js (Mermaid 11), /a/_libs/marked.js (Marked 15; raw HTML comes out as text), /a/_libs/fonts.css (Inter/DM Sans/Space Grotesk), plus /a/_libs/manifest.json. Supporting .jsx/.tsx/.ts files are transparently compiled to JS on serve, and publish_artifact accepts standalone .jsx/.tsx file_path components directly.
 `
 
 var guideCaps = []struct{ name, text string }{
@@ -65,7 +65,7 @@ Declare {"artifact": {}} ({"artifact": {"publish": false}} keeps the page from s
   await artifact.metadata([id1, id2])              // {ref: {id, title, type}}
   await artifact.search("plan", {cursor})          // when search: true declared: {entries: [{id, title, type}], cursor?}
 Embed the state as data in the page you publish (JSON in a <script type="application/json">, each < written \u003c) and render from it; never serialize the live DOM. Publish after a viewer's action, never on load, and batch quick edits into one publish.
-Codes: conflict (another view published first: this view reloads to it; don't retry), not_granted, invalid_content, too_large (a publish carries at most 64 MiB: save big files over several; a file is at most 512 MiB, an HTML one 16 MiB, a version 1 GiB), revoked.`},
+Codes: conflict (another view published first: this view reloads to it; don't retry), not_granted (also for the script the page's endpoints run: only you publish it), invalid_content, too_large (a publish carries at most 64 MiB: save big files over several; a file is at most 512 MiB, an HTML one 16 MiB, a version 1 GiB), revoked.`},
 	{"assets", `assets: files people add to the page (images, video, PDF, fonts, CSV, text; 20 MiB each).
 Declare {"assets": {}}.
   const assets = await claude.use("assets")
@@ -142,7 +142,7 @@ Declare {"dictation": {}}.
 A session ends after 60 minutes (time_limit). Escape, the viewer's Stop or a hidden page ends it too.
 Codes: invalid_argument, no_gesture, not_granted (the viewer said no: keep typing, don't ask again), dismissed (may be retried on a later click), stopped (.reason), unavailable (no speech-to-text model in magpie, or open the page in its own tab), rate_limited, upstream_error.`},
 	{"mcp", `mcp: the tools of MCP servers in the Library on this computer, called as the viewer. The viewer is asked once for each server, on the first call that needs it; tokens never reach the page.
-Declare {"mcp": {"servers": [{"server": "github", "tools": ["list_issues", "create_issue"]}]}}: each server by its name in the Library (or "host:<name>", the name with anything outside A-Z a-z 0-9 _ - as _), and only the tools the page calls. Keep it short: the viewer allows what it names.
+Declare {"mcp": {"servers": [{"server": "github", "tools": ["list_issues", "create_issue"]}]}} (and optional "artifactServers": [{"server": "calc", "artifact": "<id>", "tools": ["post_eval"]}] to expose another artifact's endpoints as MCP tools): each server by its name in the Library (or "host:<name>", the name with anything outside A-Z a-z 0-9 _ - as _), and only the tools the page calls. Keep it short: the viewer allows a tool once, always allows one tool, or allows the whole server.
   const mcp = await claude.use("mcp")       // null in a shared copy: render the page without it
   const r = await mcp.callTool("github", "create_issue", {title: "Bug"})   // an action, once, on the viewer's click
   r.payload                                  // structuredContent, else the first text parsed as JSON, else that text; r.content has every block
@@ -226,21 +226,22 @@ Declare {"session": {}}.
   await chat.send("Summarize the board")
   await chat.stop()
 Codes: invalid_request, rate_limited, unavailable, upstream_error.`},
-	{"endpoints", `endpoints: custom OpenAPI HTTP endpoints backed by a sandboxed JS handler (_endpoints.js or entry) with db access.
+	{"endpoints", `endpoints: custom OpenAPI HTTP endpoints backed by a sandboxed JS handler (_endpoints.js or entry) running in-process in moejs (zero host/Node module access) with eventloop timers, Web Crypto (randomUUID/getRandomValues/subtle SHA & HMAC), TextEncoder/TextDecoder, URL, db access, per-artifact secret ctx.env, and SSRF-safe fetch strictly scoped to capabilities.network.origins.
 Declare {"endpoints": {"openapi": "3.1.0", "paths": {"/items": {"get": {}, "post": {}}}}}.
   const ep = await claude.use("endpoints")
   const spec = await ep.openapi()
   const res = await ep.fetch("/items", {method: "POST", query: {filter: "open"}, body: {name: "Milk"}})   // standard Response
-Codes: invalid_request, tool_error, cancelled, upstream_error.`},
-	{"server", `server: local-first sync engine with journal, offline unsent queue, computed projections, collaborative text, and scoped files.
+Codes: invalid_request, not_granted, tool_error, cancelled, upstream_error.`},
+	{"server", `server: local-first sync engine with journal, offline unsent queue, computed projections, OT concurrent text splices, scoped files, and lazy/digest/capture/follow sub-modules.
 Declare {"server": {}} (optional {"entry": "_server.js"}). Everyone who has the page has the same state, and sees each op; what is one viewer's own goes in db, with rules. At most 256 KiB a text or file, and 8 MiB in all.
   const srv = await claude.use("server")
   await srv.journal.append({kind: "set", key: "count", value: 1})
   srv.computed.get("count"); srv.unsent.count(); await srv.sync()
   await srv.text.splice("notes", 0, 0, "Hello"); srv.text.onChange("notes", fn)
   await srv.files.put("draft.txt", "hi"); await srv.files.list()
+  await srv.lazy.load("count"); await srv.digest.hash(); const snap = srv.capture.snapshot(); await srv.capture.restore(snap); srv.follow.follow(peerId)
 An op refused for good (over a limit) leaves the queue, and srv.sync() fails with its code.`},
-	{"call", `call: full-duplex voice conversation session with page tools, audio/screen/camera sharing, and live events.
+	{"call", `call: full-duplex voice conversation session over Realtime WebSocket (OpenAI/Qwen/OpenRouter Realtime or Gemini Live with barge-in, server VAD & PCM16 streaming, automatically falling back to STT+LLM+TTS pipeline), with page tools, audio/screen/camera sharing, and live events.
 Declare {"call": {}} (optional {"voice": "buttery" | "airy" | "glassy" | "rounded", "canShare": true}).
   const call = await claude.use("call")
   await call.start({prompt: "You are a helpful tutor", voice: "buttery", tools: [...]})
@@ -255,7 +256,7 @@ Declare {"desktop": {}} (optional {"title": "...", "width": 1000, "height": 700}
   await d.Menu.setApplicationMenu([...]); await d.tray.set({title: "App"}); await d.app.dock.setBadge("3")
   d.childProcess.exec("echo hi"); d.pty.spawn("sh", []); await d.install.request()
 A relative path is in the page's own folder (512 MiB), at every tier. App adds the project's folder of {"files": {}}: all of it but .git to read, no hidden file to write; shell.openPath opens pictures, media, PDF and text. Full adds every path, childProcess and pty; commands end when the viewer takes Full back or closes the page.
-A call the tier doesn't cover rejects with EPERM: ask with d.permissions.request("app" | "full"). desktop is null for a viewer on another computer.`},
+A call the tier doesn't cover rejects with EPERM: ask with d.permissions.request("app" | "full"). install.request asks the viewer the first time; EPERM when they say no. desktop is null for a viewer on another computer.`},
 	{"permissions", `permissions: built in, never declared.
   const p = await claude.use("permissions")
   await p.state("db")          // "granted" for what the page declared, else "unavailable"

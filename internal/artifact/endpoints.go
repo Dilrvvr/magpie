@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/MoeForge/moejs"
+	"github.com/MoeForge/moejs/eventloop"
+	"github.com/MoeForge/moejs/webapi"
 
 	"github.com/yetone/magpie/internal/lazyre"
 )
@@ -144,21 +146,27 @@ func MatchEndpointPath(paths map[string]map[string]json.RawMessage, method, reqP
 	return nil, false
 }
 
+// endpointHandlers is the files an artifact with caps may run as its
+// endpoints' handler, the first that is there: EndpointsConfig.Entry, then
+// the usual names.
+func endpointHandlers(caps Capabilities) []string {
+	var names []string
+	if raw, ok := caps["endpoints"]; ok {
+		if cfg, err := ParseEndpointsConfig(raw); err == nil && cfg.Entry != "" {
+			names = append(names, cfg.Entry)
+		}
+	}
+	return append(names, "_endpoints.js", "endpoints.js", "server/endpoints.js", "api/endpoints.js")
+}
+
 // EndpointHandlerFile locates the endpoint script file inside version n of
-// artifact id, honoring EndpointsConfig.Entry or standard defaults.
+// artifact id (endpointHandlers).
 func EndpointHandlerFile(a *Artifact, n int) (name string, src string, err error) {
 	v := a.Version(n)
 	if v == nil {
 		return "", "", ErrNotFound
 	}
-	var candidates []string
-	if raw, ok := v.Capabilities["endpoints"]; ok {
-		if cfg, perr := ParseEndpointsConfig(raw); perr == nil && cfg.Entry != "" {
-			candidates = append(candidates, cfg.Entry)
-		}
-	}
-	candidates = append(candidates, "_endpoints.js", "endpoints.js", "server/endpoints.js", "api/endpoints.js")
-	for _, c := range candidates {
+	for _, c := range endpointHandlers(v.Capabilities) {
 		p, _, ferr := File(a.ID, v.N, c)
 		if ferr != nil {
 			continue
@@ -171,6 +179,10 @@ func EndpointHandlerFile(a *Artifact, n int) (name string, src string, err error
 	}
 	return "", "", ErrNotFound
 }
+
+// errEndpointEnv: secrets that can't be read are not "none set". The page
+// reads this error, so it says nothing of the file.
+var errEndpointEnv = errors.New("tool_error: the endpoint's secrets (env.json) can't be read")
 
 func normalizeHandlerModule(code string) string {
 	// Rewrite leading `export default` into `__epExport =` so plain ES modules run in moejs.
@@ -291,6 +303,10 @@ func bindDBHelpers(vm *moejs.Runtime, db *DB) error {
 }
 
 func runMoeJSAsync(ctx context.Context, setupCode string, db *DB) (val any, logs string, err error) {
+	return runMoeJSAsyncWithOrigins(ctx, setupCode, db, nil)
+}
+
+func runMoeJSAsyncWithOrigins(ctx context.Context, setupCode string, db *DB, allowedOrigins []string) (val any, logs string, err error) {
 	done, err := takeVMTurn(ctx)
 	if err != nil {
 		return nil, "", err
@@ -300,13 +316,28 @@ func runMoeJSAsync(ctx context.Context, setupCode string, db *DB) (val any, logs
 	defer cancel()
 
 	vm := moejs.NewRuntime(moejs.Options{MutableIntrinsics: true, MaxDynamicSource: -1, MemoryLimit: endpointHeap})
+	loop, lerr := eventloop.New(vm, eventloop.Options{TaskTimeout: endpointTimeout})
+	if lerr != nil {
+		return nil, "", lerr
+	}
+	client, allowFn := newEndpointFetchClient(allowedOrigins)
+	api, werr := webapi.Install(loop, webapi.Options{
+		Client:  client,
+		Allow:   allowFn,
+		Context: ctx,
+	})
+	if werr != nil {
+		return nil, "", werr
+	}
+	defer api.Close()
+
 	watch := make(chan struct{})
 	defer close(watch)
 	go func() {
 		select {
 		case <-watch:
 		case <-ctx.Done():
-			vm.Interrupt(ctx.Err())
+			loop.Interrupt(ctx.Err())
 		}
 	}()
 
@@ -326,11 +357,17 @@ func runMoeJSAsync(ctx context.Context, setupCode string, db *DB) (val any, logs
 	if err := bindDBHelpers(vm, db); err != nil {
 		return nil, "", err
 	}
+	if err := bindWebCryptoAndEncoding(vm); err != nil {
+		return nil, "", err
+	}
 
 	var doneVal []byte
 	var doneErr string
 	settled := false
 	_ = vm.SetGlobal("__epResolve", moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		if settled {
+			return moejs.Undefined(), nil
+		}
 		settled = true
 		if len(args) > 0 && !args[0].IsUndefined() {
 			b, jerr := vm.AppendJSON(nil, args[0])
@@ -342,27 +379,43 @@ func runMoeJSAsync(ctx context.Context, setupCode string, db *DB) (val any, logs
 		} else {
 			doneVal = []byte("null")
 		}
+		loop.StopNoWait()
 		return moejs.Undefined(), nil
 	}))
 	_ = vm.SetGlobal("__epReject", moejs.NativeFunc(func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		if settled {
+			return moejs.Undefined(), nil
+		}
 		settled = true
 		if len(args) > 0 && !args[0].IsNullish() {
 			doneErr = args[0].String()
 		} else {
 			doneErr = "endpoint handler rejected"
 		}
+		loop.StopNoWait()
 		return moejs.Undefined(), nil
 	}))
 
+	preludeProg, perr := moejs.CompileScript("web-prelude.js", endpointWebPrelude)
+	if perr != nil {
+		return nil, "", fmt.Errorf("internal prelude compile error: %w", perr)
+	}
 	prog, cerr := moejs.CompileScript("endpoints.js", setupCode)
 	if cerr != nil {
 		return nil, logBuf.String(), fmt.Errorf("syntax error: %w", cerr)
 	}
-	if _, rerr := vm.RunScript(prog); rerr != nil {
+	rerr := loop.Run(func(rt *moejs.Runtime) error {
+		if _, err := rt.RunScript(preludeProg); err != nil {
+			return err
+		}
+		_, err := rt.RunScript(prog)
+		return err
+	})
+	if rerr != nil && !settled {
 		return nil, logBuf.String(), rerr
 	}
 	if !settled {
-		return nil, logBuf.String(), errors.New("endpoint promise did not settle synchronously")
+		return nil, logBuf.String(), errors.New("endpoint promise never settled")
 	}
 	if doneErr != "" {
 		return nil, logBuf.String(), errors.New(doneErr)
@@ -422,8 +475,12 @@ func InvokeEndpoint(ctx context.Context, id string, version int, req EndpointReq
 	if err != nil {
 		return nil, err
 	}
+	envMap, err := GetEndpointEnv(a.ID)
+	if err != nil {
+		return nil, errEndpointEnv
+	}
 
-	reqJSON, _ := json.Marshal(map[string]any{
+	reqObj := map[string]any{
 		"method": req.Method,
 		"path":   req.Path,
 		"params": req.Params,
@@ -434,8 +491,12 @@ func InvokeEndpoint(ctx context.Context, id string, version int, req EndpointReq
 			"level":   who.Level.String(),
 			"isOwner": who.Level >= LevelOwner || who.Agent,
 		},
-	})
-	artJSON, _ := json.Marshal(map[string]any{"id": a.ID, "version": v.N})
+	}
+	artObj := map[string]any{"id": a.ID, "version": v.N}
+
+	reqJSON, _ := json.Marshal(reqObj)
+	artJSON, _ := json.Marshal(artObj)
+	envJSON, _ := json.Marshal(envMap)
 
 	driver := fmt.Sprintf(`
 const module = { exports: {} };
@@ -450,7 +511,7 @@ const db = {
 %s;
 (async () => {
   const req = %s;
-  const ctx = { db, artifact: %s, env: {} };
+  const ctx = { db, artifact: %s, env: %s };
   const target = globalThis.__epExport || module.exports.default || module.exports;
   let res;
   if (typeof target === "function") {
@@ -472,10 +533,10 @@ const db = {
     return res;
   }
   return { status: 200, body: res === undefined ? null : res };
-})().then(__epResolve, (e) => __epReject(e && e.message ? e.message : String(e)));
-`, normalizeHandlerModule(handlerSrc), string(reqJSON), string(artJSON))
+})().then(__epResolve, (e) => __epReject(e && e.message ? (e.cause ? e.message + ": " + (e.cause.message || String(e.cause)) : e.message) : String(e)));
+`, normalizeHandlerModule(handlerSrc), string(reqJSON), string(artJSON), string(envJSON))
 
-	raw, _, rerr := runMoeJSAsync(ctx, driver, db)
+	raw, _, rerr := runMoeJSAsyncWithOrigins(ctx, driver, db, endpointAllowedOrigins(v.Capabilities))
 	if rerr != nil {
 		return nil, fmt.Errorf("tool_error: %w", rerr)
 	}
@@ -532,10 +593,15 @@ func RunEndpointScript(ctx context.Context, id string, version int, code string,
 	if err != nil {
 		return nil, err
 	}
+	envMap, err := GetEndpointEnv(a.ID)
+	if err != nil {
+		return nil, errEndpointEnv
+	}
 	argsLiteral := "{}"
 	if len(args) > 0 && json.Valid(args) {
 		argsLiteral = string(args)
 	}
+	envJSON, _ := json.Marshal(envMap)
 	driver := fmt.Sprintf(`
 const db = {
   get: async (p) => __magpieDB.get(p),
@@ -545,12 +611,13 @@ const db = {
   query: async (c, o) => __magpieDB.query(c, o),
 };
 const args = %s;
+const env = %s;
 (async () => {
 %s
-})().then(__epResolve, (e) => __epReject(e && e.message ? e.message : String(e)));
-`, argsLiteral, code)
+})().then(__epResolve, (e) => __epReject(e && e.message ? (e.cause ? e.message + ": " + (e.cause.message || String(e.cause)) : e.message) : String(e)));
+`, argsLiteral, string(envJSON), code)
 
-	res, logs, rerr := runMoeJSAsync(ctx, driver, db)
+	res, logs, rerr := runMoeJSAsyncWithOrigins(ctx, driver, db, endpointAllowedOrigins(v.Capabilities))
 	out := &ScriptRunResult{Result: res, Logs: logs}
 	if rerr != nil {
 		out.Error = rerr.Error()

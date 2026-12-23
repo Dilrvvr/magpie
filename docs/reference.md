@@ -391,6 +391,7 @@ pbpaste | magpie provider key deepseek -   # read it from stdin, out of the shel
 magpie provider rm deepseek
 magpie provider budget deepseek day 5    # past $5 a day (week, month; ¥140 in yuan; off) routing passes it over
 magpie provider budget deepseek day 100m tokens  # past 100M tokens a day, from any agent or key (--cache-reads; tokens off)
+magpie provider agents claude claude    # only these agents may use it (claude,codex; all: every agent)
 magpie models                           # the catalog agents see
 magpie models infinitary                # what one agent is shown, and the address magpie writes it
 magpie claude deepseek/deepseek-chat    # use it
@@ -1157,10 +1158,14 @@ alone), and writes it into every agent it connected, in its key or, for an
 agent it writes no key for, first in its address
 (`http://127.0.0.1:3425/local-…/v1`); its MCP router entries, the servers
 Codex is given through it, plugins (`MAGPIE_KEY`) and magpie's own
-commands send it too. A request on loopback is then answered only with that
-key or an enabled gateway key, on every route: the model APIs,
-`count_tokens`, `/v1/models`, quotas, the MCP router and plugins' paths. A
-request without one is refused 401, with a reason that names the setting.
+commands send it too. Infinitary, whose key you paste in it yourself, has a
+random key of its own, set or not: **Copy key** on its row on the Agents
+page, ended by disconnecting it there. While the setting is on, the address
+in Infinitary's file holds the local key as well. A request on loopback is
+then answered only with one of these keys or an enabled gateway key, on every
+route: the model APIs, `count_tokens`, `/v1/models`, quotas, the MCP
+router and plugins' paths. A request without one is refused 401, with a
+reason that names the setting.
 What carries a proof of its own is still answered without a key, as from
 another computer: the key and join pages, magpie's CA, an image link, an
 artifact's page and its runtime's calls, and `GET /` and `/v1`, which
@@ -1168,6 +1173,21 @@ only say which magpie answers. Claude Code signed in with claude.ai is
 given the key while the setting is on, in place of its sign-in; connect
 it to its own account again after turning the setting off. Turning it off
 writes every agent back without the key.
+
+Infinitary refuses a whole reply that has its key anywhere in it, so a key
+that is a word (`magpie`, `magpie-infinitary`) loses every turn that names
+it, a folder's name included. Infinitary's row on the Agents page names the
+old key once Infinitary has sent one (not `magpie` at the plain `/v1`
+address, which any agent may send). To change it, copy Infinitary's key on
+the Agents page, edit the magpie connection in Infinitary, and paste it over
+the old one. For a connection you typed in by hand, turn Infinitary on in
+the Agents page first and copy the key only: choosing the file there would
+add a second connection. As you save, Infinitary checks each model you added
+again, with a few small requests each, and saves nothing while one of them
+fails; the old key goes on working. Then leave that model out and save
+again: untick it in Infinitary's models on magpie's Agents page for a
+connection from magpie's file, or use Infinitary's own **Remove the failing
+models** for one typed in by hand.
 
 To let other computers in only from some addresses, list them as IPs and
 CIDR ranges in **Settings → Network and sharing → Allowed addresses**, or in
@@ -2789,13 +2809,20 @@ each of these groups ordered by the share used.
   time window sends a member first at its hours, and a Pause rule leaves
   one out at its hours. The Routing page says why the first went first:
   "costs least on Ollama now — $0.150 in, $0.600 out a million tokens".
+- **Free quota by expiry** (routing groups only): the accounts on a free
+  plan, or whose model costs nothing there, go first, the one whose free
+  quota is lost soonest first: at its next reset, or when its credits
+  expire if sooner. For an account that also has weekly or monthly quota,
+  its 5-hour reset doesn't count. A paid one takes requests only when no
+  free one has quota left, the paid as Quota first orders them.
 - **Free, then cheapest** (routing groups only): the accounts on a free
   plan, or whose model costs nothing there, go first, the one whose free
-  quota is lost soonest first. Once no free one has quota left, the member
-  whose model costs least now goes first, priced as Cheapest first prices
-  it; of those that cost the same, the one whose allowance renews or
-  expires soonest. One with no known price goes after every priced one,
-  and a used-up one last. The Routing page says why the first went first:
+  quota is lost soonest first, as Free quota by expiry tells it. Once no
+  free one has quota left, the member whose model costs least now goes
+  first, priced as Cheapest first prices it; of those that cost the same,
+  the one whose allowance is lost soonest. One with no known price goes
+  after every priced one, and a used-up one last. The Routing page says
+  why the first went first:
   "its free quota is lost soonest, in 1d 2h", or "costs least on relay now
   — $0.500 in, $1.000 out a million tokens".
 - **Small context first** (routing groups only): each request goes to the
@@ -2878,7 +2905,13 @@ it as above. `magpie provider limit-rest-cap <id> 30m` bounds those last
 ones, out of quota or credit or rate limited, a reset time the vendor names
 included, so a key told it is back in five hours is asked again after
 half an hour (5 minutes up to 8 days; `default`, as long as the vendor
-says). The last key or account left is asked again in place after a 429, a
+says). `magpie provider limit-rest <id> quota` rests them only once a quota
+is used up: the vendor says so, a window magpie reads is at 100%, or the
+vendor names a wait of more than 5 minutes. A 429 with quota left, or with
+nothing to tell it by, then rests nothing, and the next request asks it
+again; `never` rests nothing for a limit at all, and `both` is the default.
+It is *Rests* in a provider's editor, under Advanced, for one you added and
+a plugin's. The last key or account left is asked again in place after a 429, a
 busy moment or a dropped connection before its error reaches the agent;
 `magpie provider retry-in-place <id> no` sends the agent that error at once,
 for an agent that retries and fails over by itself. A provider you added
@@ -3075,10 +3108,24 @@ an account near its usage cap is held from the next turn on (#1295). A
 usage cap is set on the account's row for each of its windows, and a
 window can have one of its own, set from its meter: a five-hour window at
 50% and a weekly one at 40%, or no cap on one window. The account is held
-while any window is past its own. A
-usage cap is still a stop on what magpie has read, not a guarantee: a turn
-already under way can take an account past it, so a 99% cap doesn't
-promise 1% is left. Claude is different: magpie never asks
+while any window is past its own. A window can also keep pace, set from
+the same meter (or `magpie provider account-cap <id> <account> --window
+<window> pace`): the account is held once it has used a larger share of
+the window than the share of its time gone by, the gray line on its bar,
+and goes on by itself once time is two points past what was used, so the
+window lasts until it resets. The first 5% of a window is always free to
+use, so the first requests of one that has just begun go through, on your
+only account too; and those two points mean it doesn't stop and start
+with every request after that. Nothing is held in the last 2% of the
+window's time, and a window whose length or reset isn't known can't keep
+pace. Where a row has no meter to turn it off on (its usage can't be
+read, or a key's with Usage switched off), its usage cap's menu does. A cap and the pace can both be set on one
+window; whichever comes first holds. A magpie older than this one
+doesn't know the setting and drops it when it saves the provider, on
+every computer that syncs with it. A usage cap is still a stop on what
+magpie has read, not a guarantee: a turn already under way can take an
+account past it, so a 99% cap doesn't promise 1% is left.
+Claude is different: magpie never asks
 Anthropic itself. It reads only the account Claude Code is signed in to,
 by running Claude Code's `/usage`:
 
@@ -4746,7 +4793,9 @@ pods share pid numbers). The work only one magpie may do, what
 `ListenAndServe` starts after binding (renewing saved sign-ins, check-ins,
 retiring moves, plugin and Bun updates, `WhileServing`), runs only in the
 magpie holding `gateway.serving.lock` in the config folder: the old pod
-until its gateway ends, then the new one, which asks each second. A
+until that work has ended, which its stop asks of it at once, beside the
+requests it finishes (a loop that doesn't end is waited for 10s at most),
+then the new one, which asks each second. A
 ReadWriteOnce volume needs the new pod on the old one's node, so the
 example Deployment in the Docker page has a required `podAffinity` on its
 own label with `topologyKey: kubernetes.io/hostname`. A pod on a version

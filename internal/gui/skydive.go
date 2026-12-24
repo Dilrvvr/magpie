@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"runtime"
 	"slices"
@@ -13,10 +14,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/skydive"
 	"github.com/yetone/magpie/internal/skydive/live"
+	"github.com/yetone/magpie/internal/skydive/memory"
 )
 
 // Skydive in the app: a small window over everything, opened by a shortcut,
@@ -82,6 +85,7 @@ type skydiveDesk struct {
 	available bool
 	make      func() *skydive.Client
 	most      func(skydive.View, bool) time.Duration // skydiveIdle
+	saves     func() string                          // downloads
 
 	mu     sync.Mutex
 	client *skydive.Client
@@ -97,7 +101,7 @@ type skydiveDesk struct {
 }
 
 func newSkydiveDesk(available bool, make func() *skydive.Client) *skydiveDesk {
-	return &skydiveDesk{available: available, make: make, most: skydiveIdle}
+	return &skydiveDesk{available: available, make: make, most: skydiveIdle, saves: downloads}
 }
 
 // theSkydive is the app's.
@@ -109,6 +113,8 @@ func (d *skydiveDesk) session() *skydive.Client {
 	defer d.mu.Unlock()
 	if d.client == nil {
 		d.client = d.make()
+		d.client.Forgets = func() bool { return !gateway.SkydiveRemembers() }
+		d.client.Through = skydiveThrough
 		if !d.closed {
 			ctx, stop := context.WithCancel(context.Background())
 			d.stop = stop
@@ -200,14 +206,44 @@ func (d *skydiveDesk) keep(ctx context.Context, c *skydive.Client) {
 func (d *skydiveDesk) window(ids []uint32, shown, typing bool) {
 	d.mu.Lock()
 	same := d.shown == shown && d.typing == typing && slices.Equal(d.ids, ids)
+	came := typing && !d.typing
 	d.shown, d.typing, d.ids = shown, typing, slices.Clone(ids)
 	c := d.client
 	d.mu.Unlock()
-	if same || c == nil {
+	if !same && c != nil {
+		_ = c.Do(skydive.Order{Do: "composer", IDs: ids, On: typing})
+		c.Touch()
+	}
+	if came {
+		go d.ahead(settings.Load())
+	}
+}
+
+// ahead has a session connected before one is asked for, as ChatGPT's own
+// client does when its composer gets the keyboard: connecting takes seconds,
+// and the words are usually typed by then. The engine shows it nothing until
+// it is asked for, and ends it when it isn't. Another model needs none.
+func (d *skydiveDesk) ahead(s settings.Settings) {
+	if !d.available || !s.Skydive || s.SkydivePrefs.By != "" || len(skydiveAccounts()) == 0 {
 		return
 	}
-	_ = c.Do(skydive.Order{Do: "composer", IDs: ids, On: typing})
-	c.Touch()
+	d.mu.Lock()
+	d.asked = time.Now() // the engine stays for as long as it waits
+	d.mu.Unlock()
+	c := d.session()
+	conf, _ := d.config(s.SkydivePrefs, false)
+	_ = c.Do(skydive.Order{Do: "ahead", Config: conf})
+}
+
+// unasked ends the session connected ahead, if there is one: what it was
+// offered with is no longer so.
+func (d *skydiveDesk) unasked() {
+	d.mu.Lock()
+	c := d.client
+	d.mu.Unlock()
+	if c != nil {
+		_ = c.Do(skydive.Order{Do: "unasked"})
+	}
 }
 
 // config is a session as the user's choices have it, and whether the
@@ -282,6 +318,9 @@ func (d *skydiveDesk) do(host skydiver, a skydiveAsk) error {
 	c := d.session()
 	o := skydive.Order{Do: a.Do, On: a.On}
 	switch a.Do {
+	case "ahead": // words are being typed
+		d.ahead(s)
+		return nil
 	case "show":
 		host.ShowSkydive()
 		return nil
@@ -314,6 +353,11 @@ func (d *skydiveDesk) do(host skydiver, a skydiveAsk) error {
 	if a.Do != "voice" || live {
 		if err := c.Do(o); err != nil {
 			return err
+		}
+	}
+	if a.Do == "text" && gateway.SkydiveRemembers() {
+		if err := memory.AddTyped(o.Text, time.Now()); err != nil {
+			log.Println("skydive: the words typed aren't kept:", err)
 		}
 	}
 	// The model types into the app in front, not into this window, which a
@@ -392,10 +436,16 @@ func (d *skydiveDesk) choose(host skydiver, p settings.SkydivePrefs) error {
 		if p.Display != was.Display {
 			_ = c.Do(skydive.Order{Do: "display", ID: p.Display})
 		}
+	} else if p != was {
+		d.unasked()
 	}
 	c.Touch()
 	return nil
 }
+
+// skydiveThrough has the Skydive window let the pointer through to what is
+// under it, or take it again; the Mac app sets it.
+var skydiveThrough = func(on bool) {}
 
 // skydiveKeyHeld says the system itself uses the shortcut; the Mac app sets
 // it.
@@ -454,6 +504,11 @@ type skydiveJSON struct {
 	ReadsPictures bool `json:"readsPictures,omitempty"`
 	// Accounts are the ChatGPT accounts a session can be opened on.
 	Accounts []skydiveAccount `json:"accounts,omitempty"`
+	// Kept: there is something remembered of earlier sessions. WordsOff:
+	// the gateway keeps no request's words (gateway.HidesRequestText),
+	// these among them.
+	Kept     bool `json:"kept,omitempty"`
+	WordsOff bool `json:"wordsOff,omitempty"`
 }
 
 // skydiveAccount is one of them. ID is what SkydivePrefs.Account keeps;
@@ -521,7 +576,7 @@ func (d *skydiveDesk) state(v skydive.View) skydiveJSON {
 	reads := name != "" && !s.RedactImagesOff && readerNow() != ""
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return skydiveJSON{Available: true, On: s.Skydive, Shown: d.shown, Shortcut: d.bound, Taken: d.taken, Prefs: &s.SkydivePrefs, ByName: name, ReadsPictures: reads, View: &v, Accounts: accounts}
+	return skydiveJSON{Available: true, On: s.Skydive, Shown: d.shown, Shortcut: d.bound, Taken: d.taken, Prefs: &s.SkydivePrefs, ByName: name, ReadsPictures: reads, View: &v, Accounts: accounts, Kept: memory.Kept(), WordsOff: gateway.HidesRequestText()}
 }
 
 // here is the app behind the page's windows, or nil where Skydive doesn't
@@ -574,6 +629,18 @@ func (d *skydiveDesk) routes(mux *http.ServeMux, w Windows) {
 		}
 		writeJSON(rw, map[string]any{"models": skydiveModels()})
 	})
+	// asked as the user goes back through them
+	mux.HandleFunc("GET /api/skydive/typed", func(rw http.ResponseWriter, r *http.Request) {
+		if d.from(w, r) == nil {
+			fail(rw, errSkydiveHere)
+			return
+		}
+		l := []string{}
+		if gateway.SkydiveRemembers() {
+			l = append(l, memory.Typed(time.Now())...)
+		}
+		writeJSON(rw, map[string]any{"typed": l})
+	})
 	ask := func(do func(host skydiver, body []byte) error) http.HandlerFunc {
 		return func(rw http.ResponseWriter, r *http.Request) {
 			host := d.from(w, r)
@@ -616,6 +683,11 @@ func (d *skydiveDesk) routes(mux *http.ServeMux, w Windows) {
 		}
 		return d.choose(host, p)
 	}))
+	mux.HandleFunc("POST /api/skydive/forget", ask(func(skydiver, []byte) error {
+		defer d.unasked()
+		return memory.Forget()
+	}))
+	d.reportRoute(mux, w)
 	mux.HandleFunc("POST /api/skydive/do", ask(func(host skydiver, body []byte) error {
 		var in skydiveAsk
 		if err := json.Unmarshal(body, &in); err != nil {

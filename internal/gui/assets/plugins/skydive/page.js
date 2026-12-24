@@ -196,7 +196,7 @@ window.skydivePage = (() => {
     const all = now.view?.displays || [];
     if (all.length > 1 || p.display) {
       const name = (d, i) => d.name || t("Display {n}", { n: i + 1 });
-      const opts = [{ v: 0, name: t("The main display") }, ...all.map((d, i) => ({ v: d.id, name: name(d, i) }))];
+      const opts = [{ v: 0, name: t("All displays") }, ...all.map((d, i) => ({ v: d.id, name: name(d, i) }))];
       // one chosen before and unplugged now is still what is chosen
       if (p.display && !all.some((d) => d.id === p.display)) opts.push({ v: p.display, name: t("A display that isn't connected") });
       const m = ui.menu(opts, p.display || 0, "", (v) => set({ display: v }));
@@ -242,9 +242,31 @@ window.skydivePage = (() => {
     const see = t("Let it see Skydive's window");
     const sees = ui.toggle(!!p.seeComposer, see, (v) => set({ seeComposer: v }, true));
     sees.dataset.at = "see";
+
+    const past = t("Remember earlier sessions"), keeps = el("div", "val");
+    if (now.kept) {
+      const forget = ui.button(t("Forget"), async () => {
+        if (await confirmAction(t("Forget earlier sessions?"), t("What every model remembers of them is deleted from this Mac, for good."), t("Forget")))
+          call("/api/skydive/forget", {}).then(take, statusTErr);
+      });
+      forget.dataset.at = "forget";
+      keeps.append(forget);
+    }
+    const recalls = ui.toggle(!p.noMemory && !now.wordsOff, past, (v) => set({ noMemory: !v }, true));
+    recalls.disabled = !!now.wordsOff;
+    recalls.dataset.at = "past";
+    keeps.append(recalls);
+    const save = ui.button(t("Save"), async () => {
+      save.disabled = true;
+      try { status(t("Saved to {path}", await call("/api/skydive/diagnostics", {})), "ok", 4000); } catch (e) { statusTErr(e); }
+      save.disabled = false;
+    });
+    save.dataset.at = "diagnostics";
     body.append(told,
       ui.row(t("Where it saves files"), t("Unless you name another folder"), where),
-      ui.row(see, t("Off, the window is left out of the picture"), sees));
+      ui.row(see, t("Off, the window is left out of the picture"), sees),
+      ui.row(past, now.wordsOff ? t("Off, as Show request content is off in Settings") : t("What you asked and what it did, kept on this Mac for 30 days"), keeps),
+      ui.row(t("Diagnostic file"), t("Each step and when it was taken, without pictures, words or names"), save));
     return fold;
   }
 
@@ -265,7 +287,7 @@ window.skydivePage = (() => {
     return list;
   }
 
-  const shows = () => JSON.stringify([now.on, now.shortcut, now.shortcutTaken, now.prefs, now.byName, now.readsPictures, models.length, now.view?.displays, now.accounts, missing(), [...tried], rec]);
+  const shows = () => JSON.stringify([now.on, now.shortcut, now.shortcutTaken, now.prefs, now.byName, now.readsPictures, now.kept, now.wordsOff, models.length, now.view?.displays, now.accounts, missing(), [...tried], rec]);
   function draw(again) {
     const box = $("#skyPage");
     if (!box || !now) return;

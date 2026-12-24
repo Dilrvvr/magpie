@@ -166,9 +166,11 @@ func (p Provider) listed() []catalog.Model {
 		}
 	}
 	if len(known) == 0 {
-		// a plan's models, before its list was fetched
+		// a plan's models, before its list was fetched, or the preset's of
+		// a vendor with none (Bedrock's), given by their ids: named as a
+		// fetched list is, and as one the user adds beside them (#11164)
 		if ms := p.planModels(nil); len(ms) > 0 {
-			return ms
+			return catalog.NamedOwned(ms)
 		}
 	}
 	n := 0
@@ -402,42 +404,6 @@ func (p Provider) liveAll() ([]catalog.Model, bool) {
 	return l.ms, l.ok
 }
 
-// Listed is a provider RefreshLists asked, how many models it listed,
-// and how its list differs from the one before (nil on a first fetch).
-type Listed struct {
-	ID     string
-	Models int
-	Change *ListChange
-}
-
-// refreshEach is how long RefreshLists waits for each provider's list.
-var refreshEach = 8 * time.Second
-
-// RefreshLists asks every provider that is ready, and not switched off,
-// for its model list, each for at most refreshEach, and answers those that
-// answered, in order: the Refresh of every list (the GUI's, `magpie
-// sync`). One switched off is asked nothing and keeps the list it had
-// (ChangQiu on Discord: Off means no request goes to it). It is the
-// user's own refresh, so a plugin that keeps its list is told to ask its
-// vendor again (plugin.UserRefresh).
-func RefreshLists(ctx context.Context) []Listed {
-	ctx = plugin.UserRefresh(ctx)
-	var out []Listed
-	for _, p := range All() {
-		if !p.Ready() || p.Off || p.ListsOff() {
-			continue
-		}
-		before, had := p.ListedIDs()
-		c, cancel := context.WithTimeout(ctx, refreshEach)
-		ms, err := p.Fetch(c)
-		cancel()
-		if err == nil {
-			out = append(out, Listed{p.ID, len(ms), p.ListChangeSince(before, had)})
-		}
-	}
-	return out
-}
-
 // Fetch asks the vendor which models it serves and remembers the answer.
 func (p Provider) Fetch(ctx context.Context) ([]catalog.Model, error) {
 	ms, _, err := p.Refetch(ctx)
@@ -490,6 +456,18 @@ func (p Provider) refetch(ctx context.Context) ([]catalog.Model, []string, map[s
 	if p.Account != nil || p.DecideOnly() {
 		ms, err := p.fetch(ctx)
 		return ms, nil, nil, err
+	}
+	if p.takesNewBedrock() {
+		// Bedrock's has no list to drop picks by: what it lists is the
+		// preset's and what is found beside it (bedrock_new.go), and one
+		// AWS doesn't have stays as the user picked it. A rule takes what
+		// wasn't there when they last picked
+		ms, err := p.fetch(ctx)
+		before := make(map[string]bool, len(p.PickedFrom))
+		for _, id := range p.PickedFrom {
+			before[id] = true
+		}
+		return ms, nil, before, err
 	}
 	before := liveIDs(p.ID)
 	marks := keyMarks(p.ID)
@@ -552,6 +530,8 @@ func liveIDs(id string) map[string]bool {
 // not forgotten, and those of its Delisted now has go back among the picks
 // (relistPicks): a list that shrank for a while gives back what it took.
 func dropGonePicks(id string, before, now map[string]bool) ([]string, error) {
+	learnMu.Lock()
+	defer learnMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return nil, err
@@ -662,6 +642,9 @@ func (p Provider) fetchList(ctx context.Context) ([]catalog.Model, error) {
 	// models are it, unless the user said where one is or the provider
 	// sits at a region that serves one after all
 	if pr := p.listPreset(); pr != nil && pr.NoList && strings.TrimSpace(p.ModelsURL) == "" && !p.listRegion(pr) && !p.plansMixed() {
+		// Bedrock's with the ones AWS has beside them, asked of its
+		// control plane (bedrock_new.go)
+		p.refreshNewBedrock(ctx)
 		return catalog.Chat(p.planModels(nil)), nil
 	}
 	// keys on plans of their own (KeyAccount.Plan): each key's plan's
@@ -729,7 +712,7 @@ func (p Provider) ListAll(ctx context.Context) ([]catalog.Model, error) {
 	ctx = p.ownRequests(p.Via(ctx), probelog.KindList)
 	if pr := p.listPreset(); pr != nil && pr.NoList && strings.TrimSpace(p.ModelsURL) == "" && !p.listRegion(pr) {
 		// with its embedding and rerank models, marked so (Voyage AI's)
-		return append(p.planModels(nil), p.PlanRetrieval("")...), nil
+		return append(p.planModelsAs(nil, p.askBedrock(ctx)), p.PlanRetrieval("")...), nil
 	}
 	if p.IsCline() && strings.TrimSpace(p.ModelsURL) == "" {
 		if ms, _, err := p.clineFeed(ctx); err == nil {
@@ -1570,7 +1553,12 @@ func basePath(raw string) string {
 // Only gives them only when there is no list. Any other provider's list is
 // as it came. A region with models of its own (Tencent Cloud's Token Plan,
 // or one of Volcengine's plans) is a plan with those.
-func (p Provider) planModels(ms []catalog.Model) []catalog.Model {
+func (p Provider) planModels(ms []catalog.Model) []catalog.Model { return p.planModelsAs(ms, nil) }
+
+// planModelsAs is planModels, with what AWS just answered of its models for
+// Amazon Bedrock, whose preset can't name one launched since (newBedrock);
+// nil for what it last did.
+func (p Provider) planModelsAs(ms []catalog.Model, aws *bedrockKept) []catalog.Model {
 	pr := p.listPreset()
 	if pr == nil {
 		return ms
@@ -1619,6 +1607,7 @@ func (p Provider) planModels(ms []catalog.Model) []catalog.Model {
 			}
 			out = append(out, m)
 		}
+		out = append(out, p.newBedrock(aws)...)
 		if p.defaultPlanCatalog() != "" {
 			// A plan's own limits precede the all-provider defaults below;
 			// the region's explicit image input still has the last word
@@ -1806,6 +1795,8 @@ func (p Provider) servesAtBase(ctx context.Context, base string) bool {
 func (p Provider) setV1(base string) string {
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	fixed := base + "/v1"
+	learnMu.Lock()
+	defer learnMu.Unlock()
 	f, err := read()
 	if err != nil {
 		return base
@@ -2282,7 +2273,7 @@ func (p Provider) exposedOf(avail []catalog.Model) []catalog.Model {
 	avail = p.servable(avail)
 	// Best in family: the newest of each family the list has
 	if p.BestInFamily {
-		avail = catalog.BestInFamily(avail)
+		avail = p.BestOf(avail)
 	}
 	// Free only: every model the list marks free, none of them cut at
 	// manyModels, as the picks the editor's Free only button made weren't
@@ -2292,10 +2283,11 @@ func (p Provider) exposedOf(avail []catalog.Model) []catalog.Model {
 	if p.BestInFamily {
 		return p.firstBest(avail)
 	}
-	return p.firstMany(avail)
+	// one found for Bedrock is listed to pick, not served unasked
+	return p.firstMany(p.withoutFound(avail))
 }
 
-// firstBest is Best in family's cut of best (catalog.BestInFamily): the
+// firstBest is Best in family's cut of best (BestOf): the
 // first bestMany of it, or all of it for another magpie, as firstMany has
 // it.
 func (p Provider) firstBest(best []catalog.Model) []catalog.Model {
@@ -2325,14 +2317,14 @@ func (p Provider) servable(avail []catalog.Model) []catalog.Model {
 
 // NewestInFamily is the models Best in family serves of avail, the
 // vendor's list (Available): the newest of each family among those it can
-// be asked for (catalog.BestInFamily), each in its family's place, then
+// be asked for (BestOf), each in its family's place, then
 // the first 48 of them (firstBest), whichever mode is on, so the editor
 // draws what it will serve before it is saved. The cut is the one
 // ExposedOf makes, so a model the editor marks best is one an agent is
 // given (#9871: a newer GLM the vendor listed last was marked and not
 // served).
 func (p Provider) NewestInFamily(avail []catalog.Model) []catalog.Model {
-	return p.firstBest(catalog.BestInFamily(p.servable(avail)))
+	return p.firstBest(p.BestOf(p.servable(avail)))
 }
 
 // FreeOf is the models of avail p marks free (ListsFree): what Free only
@@ -2572,7 +2564,8 @@ func (p Provider) PicksOf(avail []catalog.Model) []string {
 }
 
 // withNewlyListed is picks with the models the vendor has listed since
-// they were saved put first, when they held every model listed then. A
+// they were saved put first (newFirst), when they held every model listed
+// then. A
 // Claude account whose user picked every model (Select all, or the TUI's
 // toggles) was served the list as it was then, and never Haiku 5.5 when
 // models.dev listed it (wakaka on Discord, after 9b51428e). A model that
@@ -2650,7 +2643,7 @@ func (p Provider) withNewlyListed(picks []string, avail []catalog.Model) []strin
 	if len(added) == 0 {
 		return picks
 	}
-	return append(added, picks...)
+	return p.newFirst(added, picks)
 }
 
 // RejectsTemperature reports whether the model is known to refuse

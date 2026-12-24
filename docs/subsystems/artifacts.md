@@ -424,7 +424,15 @@ Declaring:
   (`callTurn`, `callToolsOK`). The history sent is the newest
   `artifactSampleText` of text and two frames, cut at whole turns. A page
   keeps `artifactCallPageSess` calls; its oldest ends for one more, never
-  another page's.
+  another page's. A reply that can't be spoken still answers with its text,
+  and `speechError` (code and message) says why: no text-to-speech model, or
+  what the vendor or magpie answered (`callVoice`). An opening the model
+  didn't answer is `replyError`; sound that can't be transcribed fails the
+  turn with the reason. `callTrouble` in `shell.js` tells the page each time
+  (`onError`) and the viewer over the bar, once for each reason, and a sound
+  the browser won't play the same way. Of a voice OpenAI has ended the viewer
+  reads what to do about it, in their language (`callSaid`); the page is told
+  the whole reason.
 - Native desktop bridge (`desktop`): `POST /a/<ref>/_api/desktop` and
   `GET /a/<ref>/_api/desktop/events` (SSE, shell-token-only) implement the
   `claude.use("desktop")` surface (`fs`, `os`, `shell`, `window`,
@@ -1560,6 +1568,60 @@ What the link's page does with them (asked for by GeorgeGogoC on X), in
 - `node site/linkcomments.browser.mjs [screenshot-dir]` runs all of it in
   Chromium and WebKit. CI has no browsers for it.
 
+What the owner's magpie does with them
+([internal/artifact/visitors.go](../../internal/artifact/visitors.go),
+`visitorComments` in
+[artifacts_comments.go](../../internal/gateway/artifacts_comments.go),
+"comments on the shared link" in shell.js):
+
+- The viewer's bar has a button for it only when the site the page is
+  shared on, or would be, says `pins` (`LinkInvite`, shell op
+  `invite`); an older one has none, and is asked again in an hour. It
+  names the host the page goes to before anything is uploaded. Inviting
+  sends the newest version again even when the link shows it, since the
+  pins are the runtime's, which goes into the page as it is shared.
+- On the link are the visitors' threads and the owner's answers in them,
+  and nothing else. The owner's own threads, from before the link or
+  after, and the agents' answers in them are in no ask to the site; the
+  card says so before anything is shared.
+- They are kept in `visitors.json` beside `comments.json`, never in it.
+  `comments.json` is what agents read: the threads of `artifact_comments`
+  and `read_artifact`, what a run is given, what `watch` waits on. A
+  visitor is a stranger, so none of their words go there, and nothing but
+  visitors.go reads that file. A visitor's thread has no Send, and magpie
+  refuses one (`unavailable`). `ListAll` puts both together for the viewer
+  alone; the page hears of a visitor's thread its id, element path and
+  point.
+- They are asked for while the page is open and no longer
+  (`FollowVisitors`, for as long as the shell's stream is), once a minute;
+  a site that fails, 429 and 5xx included, is asked half as often each
+  time, down to every 15 minutes, and a link that takes no comments every
+  15 minutes too, since another of the owner's computers may have invited
+  them. `Try again` asks at once.
+- A failed read is said, over what was read last and when (`LinkState`);
+  "No comments yet" is only for a link that was read.
+- Answers, resolving and deleting go to the site first, and here once it
+  took them. A link stopped or taken down elsewhere is found out by the
+  next read or answer (`linkGone`, `link_closed`), and what was written
+  stays, to be read, resolved and deleted here. A copy asked for before a
+  write here is never put over it (`Rev`).
+- Stopping the comments and stopping the sharing both copy them first.
+  Sharing ends with `?comments=<seq>`, again after a 409, and stays up
+  when they can't be copied, so the confirm can say they stay on this
+  computer.
+- A visitor's name is what they typed: the shell writes `Visitor` after
+  it, and "You" only for what the site says is the owner's. The list's
+  filters have one for visitors while it holds a comment of theirs. Text
+  loses its control and direction characters, and a path that isn't one
+  its anchor.
+- [linktest](../../internal/artifact/linktest/linktest.go) is that site
+  for tests, answering as shares.js and live.js do:
+  `internal/artifact/visitors_test.go`,
+  `internal/gateway/artifacts_link_comments_test.go`
+  (`TestArtifactVisitorsWordsReachNoAgent`,
+  `TestArtifactOwnCommentsStayOffTheLink`), and in both engines
+  `internal/gui/tests/artifact-link-comments.test.cjs`.
+
 ### Live sharing
 
 A shared page that declares `db`, `room` or `user` is served them on
@@ -1836,12 +1898,15 @@ usemagpie.ai, so its visitors use it together
 - **Full-Duplex Realtime WebSocket Voice (`internal/gateway/artifacts_call_ws.go`,
   `internal/artifact/shell.js`, `internal/artifact/runtime.js`)**:
   - `GET /a/{ref}/_api/call/ws` (ShellToken-gated, classified under `keyModelRoutes`)
-    turns the shell's PCM16 24kHz audio (preferring `AudioWorkletNode` with
+    turns the shell's PCM16 audio (24 kHz, or the start answer's `micRate`: 16
+    kHz for DashScope; preferring `AudioWorkletNode` with
     `ScriptProcessorNode` fallback), continuous `call.share` screen/camera/canvas
     JPEG frame streaming (1 fps deduplicated), `holdTurn`/`endTurn` VAD toggling,
     text and barge-in into the events of OpenAI/Qwen/OpenRouter Realtime
     or Gemini Live `BidiGenerateContent`; a call with no such model is
-    `mode: "pipeline"`.
+    `mode: "pipeline"`. One OpenAI has ended is passed over from its last
+    day (`ModelEnded`), but never when the page named it.
+    `TestCallVoicePassesOverAnEndedModel`.
   - It dials no provider itself. `callUpstream` opens the session at this
     gateway's own `/v1/realtime`, in process, so a page's voice is
     [a Realtime session](gateway-routing.md#a-realtime-session) like any
@@ -1858,12 +1923,17 @@ usemagpie.ai, so its visitors use it together
     asks for the beta (`beta_api_shape_disabled`), so `currentAPI` says yes for
     its host, for a relay's GPT model, for Azure (which keeps `whisper-1`) and
     for OpenRouter, where only a model that takes a transcript or OpenAI's
-    voices is asked for them. DashScope documents the beta's flat shape and
-    keeps it, as any other vendor's model does. Events are read under both
-    names. A voice is sent once, and not after the model has spoken: OpenAI
-    refuses the whole update for it, so a `setVoice` then waits for the next
-    call. `TestCallVoiceOpenAICurrentAPI`, `TestCallVoiceSettingsOnceItSpoke`,
-    `TestCallVoiceOtherVendors`, `TestCallVoiceCurrentAPI`.
+    voices is asked for them. Any other vendor's model keeps the beta's flat
+    shape, DashScope's in a form of its own (`dashScope`, its Qwen models
+    through another magpie too): `pcm`, a tool inside `function`, no voice of
+    OpenAI's, and `qwen3-asr-flash-realtime` for Qwen-Omni, while Qwen-Audio
+    writes the words down unasked. That is by its documentation, not tried
+    with a key (#11296). Events are read under both names. A voice is sent
+    once, and not after the model has spoken: OpenAI refuses the whole update
+    for it, so a `setVoice` then waits for the next call.
+    `TestCallVoiceOpenAICurrentAPI`, `TestCallVoiceSettingsOnceItSpoke`,
+    `TestCallVoiceOtherVendors`, `TestCallVoiceCurrentAPI`,
+    `TestCallVoiceSessions`.
   - A page's turn (text, a tool's result, `commit`) counts in the 60 AI calls
     a minute an artifact may make (`artifactSamples`); frames and notes have
     limits of their own, and each message a size (`callBridge.refused`,
@@ -1876,7 +1946,8 @@ usemagpie.ai, so its visitors use it together
     (`TestCallVoiceErrorNamesNoAccount`).
   - When the socket closes before the call ends (a refusal, the hour, a lost
     connection), the call goes on in typed turns, `POST /call`, and the page
-    gets `switch` with `mode: "pipeline"`. `stopCallMic` lets the microphone
+    gets `switch` with `mode: "pipeline"`, and why (`code`, `message`). So it
+    does when the socket was never let in. `stopCallMic` lets the microphone
     go, since nothing hears it then, one allowed too late included. What was
     typed or noted over the socket and not answered yet (`callSess.asked`) is
     asked there again, in order, with the last frame shared
@@ -1891,6 +1962,20 @@ usemagpie.ai, so its visitors use it together
       the provider's budget (`TestCallVoiceGoesOnInTurns`).
 
     The spoken part of the call, and its history, aren't carried over.
+  - A viewer who isn't heard reads why over the bar, and the bar goes on
+    saying so (`callDeaf`): the voice that went or never came, or the
+    microphone (refused by the browser, missing, in use, unplugged), which the
+    page is told of in `onError` while the model's voice goes on. Unmute tries
+    the microphone again, and once it opens the bar is as before. The
+    viewer's own "Don't allow" is no fault, and says nothing. The vendor's own
+    errors go to the page alone, unless one was its last word or cost an
+    answer (`unanswered`).
+  - The server tells who ended it: `not_granted` only when Magpie held a
+    frame back (`realtimeSession.heldBack`), since a vendor closes with 1008
+    too; a vendor's own end, when it said no error first, points to Usage
+    (`TestCallVoiceSaysWhoEndedIt`). A `response.done` that failed comes with
+    no error event, so its code is sent as one (`callVendorError`,
+    `TestCallVoiceSaysAReplyFailed`).
 - **Runtime Edge APIs, `artifact_repl` & Real-Visit Telemetry
   (`internal/artifact/runtime.js`, `shell.js`, `comments_watch.go`,
   `internal/gateway/artifacts_{self,pagemcp_artifact,telemetry,repl_mcp,check_mcp}.go`)**:

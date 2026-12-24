@@ -18,10 +18,10 @@ const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
 function desk(boot = {}) {
   let wake = [];
   const d = {
-    seq: 1, asked: [], reads: 0, listed: 0, models: [], byName: undefined, readsPictures: undefined, refuse: "", on: false, shortcut: "Ctrl+Space", prefs: {}, accounts: undefined,
+    seq: 1, asked: [], reads: 0, listed: 0, forgot: 0, saved: 0, models: [], byName: undefined, readsPictures: undefined, refuse: "", on: false, shortcut: "Ctrl+Space", prefs: {}, accounts: undefined, kept: false, wordsOff: undefined,
     view: { state: "idle", used: -1, grants: [1, 1, 2], displays: [{ id: 1, name: "", main: true }] },
     set(v) { d.view = { ...d.view, ...v }; d.seq++; wake.splice(0).forEach((f) => f()); },
-    state: () => ({ available: true, on: d.on, shown: false, shortcut: d.shortcut, prefs: d.prefs, byName: d.prefs.by ? d.byName || d.models.find((m) => m.id === d.prefs.by)?.name : undefined, readsPictures: d.readsPictures, view: { ...d.view, seq: d.seq }, accounts: d.accounts }),
+    state: () => ({ available: true, on: d.on, shown: false, shortcut: d.shortcut, prefs: d.prefs, byName: d.prefs.by ? d.byName || d.models.find((m) => m.id === d.prefs.by)?.name : undefined, readsPictures: d.readsPictures, view: { ...d.view, seq: d.seq }, accounts: d.accounts, kept: d.kept, wordsOff: d.wordsOff }),
     did: () => d.asked.filter((a) => a.do !== "status").map((a) => JSON.stringify(a)),
     async route(route) {
       const req = route.request(), url = new URL(req.url());
@@ -39,7 +39,9 @@ function desk(boot = {}) {
         const a = req.postDataJSON();
         d.asked.push(a);
         if (d.refuse && a.do !== "status") return route.fulfill({ status: 400, json: { error: d.refuse } });
+        if (url.pathname.endsWith("/diagnostics")) { d.saved++; await d.saving; return json({ path: "~/Downloads/skydive-diagnostics-20270304-235958.txt" }); }
         if (url.pathname.endsWith("/on")) d.on = a.on;
+        if (url.pathname.endsWith("/forget")) { d.kept = false; d.forgot++; }
         if (url.pathname.endsWith("/prefs")) {
           const { shortcut, chooseFolder, ...rest } = a;
           if (shortcut !== undefined) d.shortcut = shortcut === "none" ? "" : shortcut;
@@ -114,7 +116,7 @@ for (const engine of process.env.BROWSER ? [process.env.BROWSER] : ["chromium", 
       await sw.click();
       await until("on", async () => (await names(page)).length > 1);
       assert.equal(await sw.getAttribute("aria-checked"), "true");
-      assert.deepEqual(await names(page), ["Let ChatGPT use this Mac", "Skydive's window", "Model", "Model speed", "Action speed", "What it should always know", "Where it saves files", "Let it see Skydive's window"]);
+      assert.deepEqual(await names(page), ["Let ChatGPT use this Mac", "Skydive's window", "Model", "Model speed", "Action speed", "What it should always know", "Where it saves files", "Let it see Skydive's window", "Remember earlier sessions", "Diagnostic file"]);
       assert.equal(await page.locator("#skyPage details").evaluate((x) => x.open), false, "the seldom set are folded away");
       assert.deepEqual(d.did(), ['{"on":true}']);
       await sw.click();
@@ -196,7 +198,7 @@ for (const engine of process.env.BROWSER ? [process.env.BROWSER] : ["chromium", 
       await page.locator('#skyPage [data-at="display"]').click();
       const opts = page.locator("#protoMenu button, .proto-menu button");
       await until("the menu", async () => (await opts.count()) === 3);
-      assert.deepEqual((await opts.allTextContents()).map((x) => x.trim()), ["The main display", "Display 1", "Studio"]);
+      assert.deepEqual((await opts.allTextContents()).map((x) => x.trim()), ["All displays", "Display 1", "Studio"]);
       await opts.nth(2).click();
       await sent("the display", { display: 7 });
 
@@ -222,6 +224,63 @@ for (const engine of process.env.BROWSER ? [process.env.BROWSER] : ["chromium", 
       await page.locator('#skyPage [data-seg="fast"]').click();
       await until("refused", async () => (await page.locator("#status").textContent()) === d.refuse);
       await until("the kept one shows", async () => (await page.locator('#skyPage [data-seg="deliberate"]').getAttribute("aria-pressed")) === "true");
+      assert.deepEqual(page.errors, []);
+      await page.context().close();
+    });
+
+    await t.test("diagnostics are saved, and it says where", async () => {
+      const d = desk({ skydive: true });
+      d.on = true;
+      const page = await start(browser, d);
+      await openPage(page);
+      const save = page.locator('#skyPage [data-at="diagnostics"]');
+      assert.equal(await save.isVisible(), false, "folded away");
+      await page.locator("#skyPage details > summary").click();
+      let done;
+      d.saving = new Promise((ok) => { done = ok; });
+      await save.click();
+      await until("asked", async () => d.saved === 1);
+      await save.click({ force: true }).catch(() => {});
+      done();
+      await page.getByText("Saved to ~/Downloads/skydive-diagnostics-20270304-235958.txt").first().waitFor();
+      assert.equal(d.saved, 1, "a second press while it is saved makes no second file");
+      await until("may be pressed again", async () => save.isEnabled());
+      d.refuse = "the disk is full";
+      await save.click();
+      await page.getByText("the disk is full").first().waitFor();
+      await until("and again after it failed", async () => save.isEnabled());
+      await page.context().close();
+    });
+
+    await t.test("what it remembers: off, forgotten, and not at all", async () => {
+      const d = desk({ skydive: true });
+      d.on = true;
+      const page = await start(browser, d);
+      await openPage(page);
+      await page.locator("#skyPage details > summary").click();
+      const past = row(page, "Remember earlier sessions"), sw = past.getByRole("switch"), forget = page.locator('#skyPage [data-at="forget"]');
+      assert.equal(await sw.getAttribute("aria-checked"), "true", "it comes on");
+      assert.equal(await forget.count(), 0, "nothing to forget yet");
+      await sw.click();
+      await until("off", async () => d.did().at(-1) === JSON.stringify({ noMemory: true }));
+      await sw.click();
+      await until("on again", async () => d.did().at(-1) === JSON.stringify({ noMemory: false }));
+
+      d.kept = true;
+      d.set({ used: 4 });
+      await forget.click();
+      await page.locator("dialog.action-confirm .bar button").first().click();
+      await page.waitForSelector("dialog.action-confirm", { state: "detached" });
+      assert.equal(d.forgot, 0, "cancelled");
+      await forget.click();
+      await page.locator("dialog.action-confirm .danger-fill").click();
+      await until("forgotten", async () => d.forgot === 1 && await forget.count() === 0);
+
+      d.wordsOff = true;
+      d.set({ used: 5 });
+      await until("no words are kept", async () => /Show request content is off/.test(await past.textContent()));
+      assert.equal(await sw.getAttribute("aria-checked"), "false");
+      assert.equal(await sw.isDisabled(), true);
       assert.deepEqual(page.errors, []);
       await page.context().close();
     });
@@ -289,7 +348,7 @@ for (const engine of process.env.BROWSER ? [process.env.BROWSER] : ["chromium", 
       await until("the page is the model's", async () => (await names(page))[0] === "Let Claude Opus use this Mac");
       assert.equal((await pick.textContent()).trim(), "Claude Opus");
       // what is ChatGPT's alone isn't offered with it
-      assert.deepEqual(await names(page), ["Let Claude Opus use this Mac", "Skydive's window", "Model", "Action speed", "What it should always know", "Where it saves files", "Let it see Skydive's window"]);
+      assert.deepEqual(await names(page), ["Let Claude Opus use this Mac", "Skydive's window", "Model", "Action speed", "What it should always know", "Where it saves files", "Let it see Skydive's window", "Remember earlier sessions", "Diagnostic file"]);
       assert.match(await row(page, "Let Claude Opus use this Mac").locator(".sub").textContent(), /Each step sends it a picture of the screen/);
       assert.equal(await row(page, "Let Claude Opus use this Mac").getByRole("switch", { name: "Let Claude Opus use this Mac" }).getAttribute("aria-checked"), "true");
       assert.ok(!/ChatGPT/.test(await page.locator("#skyPage").textContent()), "nothing of the page speaks of ChatGPT");
@@ -330,6 +389,8 @@ for (const engine of process.env.BROWSER ? [process.env.BROWSER] : ["chromium", 
         const d = desk({ skydive: true, lang });
         d.byName = "Some Vendor's Model 4.5 Flash Preview";
         d.readsPictures = !!by && width === 420;
+        d.kept = true;
+        d.wordsOff = width === 1920;
         d.on = true;
         d.view.grants = [2, 0, 0];
         d.view.displays = [{ id: 1, name: "", main: true }, { id: 7, name: "" }];

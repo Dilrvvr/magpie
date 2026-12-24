@@ -2008,12 +2008,12 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 	for i := range ms {
 		m := &ms[i]
 		flushMsg := func() {
-			content := slab.made()
+			content := slab.parts.made()
 			if content == nil {
 				return
 			}
 			flushLoaded()
-			input = append(input, slab.item(respItem{kind: respMessage, name: m.Role, parts: content}))
+			input = append(input, slab.items.one(respItem{kind: respMessage, name: m.Role, parts: content}))
 		}
 		for _, p := range m.Parts {
 			switch p.Kind {
@@ -2025,17 +2025,17 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 				if m.Role == "assistant" {
 					t = "output_text"
 				}
-				slab.part(respPart{typ: t, text: p.Text})
+				slab.parts.add(respPart{typ: t, text: p.Text})
 			case File:
 				if r.audioOn && isAudio(p) && p.Data != "" && m.Role == "user" {
 					// a sound, to a Codex account's model that hears
 					// one, in the shape Codex sends it (codex_audio.go)
-					slab.part(respPart{media: map[string]any{"type": "input_audio", "audio_url": dataText(p)}})
+					slab.parts.add(respPart{media: map[string]any{"type": "input_audio", "audio_url": dataText(p)}})
 				} else if m.Role != "assistant" && p.MediaType == "application/pdf" && p.Data != "" {
 					// the file itself, in Responses' own tongue (#5452):
 					// file_data goes with a filename, and a PDF is the
 					// file every Responses model reads
-					slab.part(respPart{media: map[string]any{"type": "input_file", "filename": "document.pdf", "file_data": dataText(p)}})
+					slab.parts.add(respPart{media: map[string]any{"type": "input_file", "filename": "document.pdf", "file_data": dataText(p)}})
 				} else {
 					// a file only referenced (a Gemini fileUri, another
 					// host's file id) is told of: Responses' file_id is
@@ -2044,11 +2044,11 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 					if m.Role == "assistant" {
 						t = "output_text"
 					}
-					slab.part(respPart{typ: t, text: attachmentText(p)})
+					slab.parts.add(respPart{typ: t, text: attachmentText(p)})
 				}
 			case Image:
 				if m.Role != "assistant" {
-					slab.part(respPart{media: map[string]any{"type": "input_image", "detail": responsesDetail(p.Detail), "image_url": dataText(p)}})
+					slab.parts.add(respPart{media: map[string]any{"type": "input_image", "detail": responsesDetail(p.Detail), "image_url": dataText(p)}})
 				}
 			case Thinking:
 				if !replay && sealedReasoning(p) {
@@ -2071,7 +2071,7 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 					id = "call_" + newID()
 				}
 				// the arguments are read where the request holds them
-				input = append(input, slab.item(respItem{kind: respCall, name: p.Name, callID: id, text: bytesStr(argsOf(p))}))
+				input = append(input, slab.items.one(respItem{kind: respCall, name: p.Name, callID: id, text: bytesStr(argsOf(p))}))
 			case ToolResult:
 				flushMsg()
 				if p.Standalone != nil {
@@ -2082,14 +2082,14 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 				if len(p.Images) > 0 {
 					// an output can be a list of text and images
 					if strings.TrimSpace(p.Text) != "" {
-						slab.part(respPart{typ: "input_text", text: p.Text})
+						slab.parts.add(respPart{typ: "input_text", text: p.Text})
 					}
 					for _, im := range p.Images {
-						slab.part(respPart{media: map[string]any{"type": "input_image", "detail": responsesDetail(im.Detail), "image_url": dataText(im)}})
+						slab.parts.add(respPart{media: map[string]any{"type": "input_image", "detail": responsesDetail(im.Detail), "image_url": dataText(im)}})
 					}
-					out.parts = slab.made()
+					out.parts = slab.parts.made()
 				}
-				input = append(input, slab.item(out))
+				input = append(input, slab.items.one(out))
 				for _, name := range p.Loads {
 					if t, ok := deferred[name]; ok && !placed[name] {
 						placed[name] = true
@@ -2286,25 +2286,37 @@ type rUsage struct {
 	// MagpieDeferred: earlier calls of the turn, booked with this reply
 	// and told apart from input_tokens as billable usage that never counts
 	// toward context size (#9584)
-	MagpieDeferred *struct {
-		InputTokens      int `json:"input_tokens"`
-		OutputTokens     int `json:"output_tokens"`
-		CachedTokens     int `json:"cached_tokens"`
-		CacheWriteTokens int `json:"cache_write_tokens"`
-	} `json:"magpie_deferred,omitempty"`
+	MagpieDeferred *rCounts `json:"magpie_deferred,omitempty"`
+	// MagpieEstimated and MagpieCacheUnknown: as cUsage's. No plugin
+	// answers in Responses: another magpie says them (usage_marks.go)
+	MagpieEstimated    *rCounts `json:"magpie_estimated,omitempty"`
+	MagpieCacheUnknown bool     `json:"magpie_cache_unknown"`
+}
+
+// rCounts is cCounts in Responses' names.
+type rCounts struct {
+	InputTokens      int `json:"input_tokens"`
+	OutputTokens     int `json:"output_tokens"`
+	CachedTokens     int `json:"cached_tokens"`
+	CacheWriteTokens int `json:"cache_write_tokens"`
+}
+
+// usage is c as magpie counts, nil when it counts nothing.
+func (c *rCounts) usage() *Usage {
+	if c == nil {
+		return nil
+	}
+	return (&cCounts{PromptTokens: c.InputTokens, CompletionTokens: c.OutputTokens,
+		CachedTokens: c.CachedTokens, CacheWriteTokens: c.CacheWriteTokens}).usage()
 }
 
 // usage: input_tokens is the whole prompt, what was read from the cache and
 // what was written to it among it.
 func (u rUsage) usage() Usage {
 	d := u.InputTokensDetails
-	out := Usage{Input: max(u.InputTokens-d.CachedTokens-d.CacheWriteTokens, 0), Output: u.OutputTokens,
-		CacheRead: d.CachedTokens, CacheWrite: d.CacheWriteTokens, Reasoning: u.OutputTokensDetails.ReasoningTokens, Counted: quotaModel(u.Quota)}
-	if md := u.MagpieDeferred; md != nil && md.InputTokens+md.OutputTokens > 0 {
-		out.Deferred = &Usage{Input: max(md.InputTokens-md.CachedTokens-md.CacheWriteTokens, 0), Output: md.OutputTokens,
-			CacheRead: md.CachedTokens, CacheWrite: md.CacheWriteTokens}
-	}
-	return out
+	return Usage{Input: max(u.InputTokens-d.CachedTokens-d.CacheWriteTokens, 0), Output: u.OutputTokens,
+		CacheRead: d.CachedTokens, CacheWrite: d.CacheWriteTokens, Reasoning: u.OutputTokensDetails.ReasoningTokens, Counted: quotaModel(u.Quota),
+		Deferred: u.MagpieDeferred.usage(), Estimated: u.MagpieEstimated.usage(), cacheUnknown: u.MagpieCacheUnknown}
 }
 
 func (u Usage) responses() map[string]any {
@@ -2315,6 +2327,15 @@ func (u Usage) responses() map[string]any {
 	if d := u.Deferred; d != nil && d.prompt()+d.Output > 0 {
 		out["magpie_deferred"] = map[string]any{"input_tokens": d.prompt(), "output_tokens": d.Output,
 			"cached_tokens": d.CacheRead, "cache_write_tokens": d.CacheWrite}
+	}
+	if u.marked {
+		if e := u.Estimated.chatCounts(); e != nil {
+			out["magpie_estimated"] = &rCounts{InputTokens: e.PromptTokens, OutputTokens: e.CompletionTokens,
+				CachedTokens: e.CachedTokens, CacheWriteTokens: e.CacheWriteTokens}
+		}
+		if u.cacheUnknown {
+			out["magpie_cache_unknown"] = true
+		}
 	}
 	return out
 }
@@ -2936,6 +2957,7 @@ type responsesEncoder struct {
 	output []any
 	col    collector
 	named  map[string]nsTool // the request's namespaced tools
+	marked bool              // Request.marked
 	// call is the open function_call item's id and name, kept here: the
 	// collector's last part isn't it once a hidden thinking block (signed
 	// with no text, or redacted) has come after the call (#1786)
@@ -3371,6 +3393,7 @@ func (e *responsesEncoder) finish() {
 	}
 	e.closeItem()
 	status, typ := "completed", "response.completed"
+	res.Usage.marked = e.marked
 	extra := map[string]any{"usage": res.Usage.responses(), "incomplete_details": nil}
 	if res.Stop == "length" || res.Stop == "filter" {
 		status, typ = "incomplete", "response.incomplete"

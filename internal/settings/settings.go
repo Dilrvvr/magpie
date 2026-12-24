@@ -222,10 +222,11 @@ type Settings struct {
 	// (Yi_timeL on X, who found them cluttered): "pace" its Pace number,
 	// "whole" the whole-window estimate, "cost" that estimate's API price,
 	// "resets" the card's row of resets ("↺ 2 resets · until …", and
-	// Claude's line pointing to claude.ai's), which Yi_timeL asked to hide
-	// too. That one goes wherever an allowance is shown (the Usage page,
-	// the tray panel, Providers' account meters, the TUI); Settings' Auto-use
-	// resets still lists them, and the expiry notice (ResetReminder) still
+	// Claude's line pointing to claude.ai's) and its Auto-use resets lines,
+	// which Yi_timeL asked to hide too. That one goes wherever an allowance
+	// is shown (the Usage page, the tray panel, Providers' account meters,
+	// the TUI) and changes nothing magpie does: Auto-use resets is still set
+	// in the provider's editor, and the expiry notice (ResetReminder) still
 	// comes. The reset time always stays. Empty, every one is shown.
 	CardHide []string `json:"cardHide,omitempty"`
 	// DayStart is the hour a day starts at in usage: 0 is midnight, and 1 to
@@ -2017,6 +2018,10 @@ type SkydivePrefs struct {
 	// Display is the only display shown to the model, 0 for all of them. One
 	// that is no longer connected counts as the main one.
 	Display uint32 `json:"display,omitempty"`
+	// KnowsAll says the user knows that 0 is all of the displays: until
+	// v0.1.7336 it was the main one alone. Whoever turns Skydive on or
+	// chooses a display since does; the others are told once, in its window.
+	KnowsAll bool `json:"knowsAll,omitempty"`
 	// Instructions are the user's own, given to the model as a session
 	// starts.
 	Instructions string `json:"instructions,omitempty"`
@@ -3523,6 +3528,9 @@ func SetSkydive(on bool) error {
 	if err != nil {
 		return err
 	}
+	if on && !s.Skydive {
+		s.SkydivePrefs.KnowsAll = true // its page has the choice right there
+	}
 	s.Skydive = on
 	return save(s, false)
 }
@@ -4264,7 +4272,7 @@ func saveOwn(s Settings, recording, reads bool) error {
 		}
 		return err
 	}
-	if err := os.MkdirAll(Dir(), 0o755); err != nil {
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(s, "", "  ")

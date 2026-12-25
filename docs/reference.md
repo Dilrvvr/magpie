@@ -364,6 +364,18 @@ running on another host. On macOS, if the configured binary does not resolve to
 a `.app` bundle, Magpie falls back to the standard Zed application locations
 when authorizing the gateway credential.
 
+#### ZCode's command
+
+Magpie finds ZCode by its desktop app or by a `zcode` command, such as the
+community's build for Windows (npm's `zcode-app-cli`): both keep their
+providers in `~/.zcode`. When the command has another name or is on no PATH, name it
+before starting Magpie:
+
+```sh
+export MAGPIE_ZCODE_BIN="$HOME/tools/zcode"
+magpie serve
+```
+
 ## Providers and the gateway
 
 Every model an agent can pick is spelled `provider/model` and served by
@@ -2382,9 +2394,18 @@ existing reasoning selection still narrows the levels offered. `none` is a
 level that explicitly asks for thinking off. The override survives catalog
 refreshes and restarts. Clear it with `--reasoning-override auto`.
 
+Codex's Persistent can be one of the levels, on a provider you added by its
+key that asks the model on the Responses API, whatever the model is called:
+`--reasoning-override low-persistent`. Codex offers it on that model and it is
+sent as Codex sends it, not lowered to `max`; other agents aren't offered it.
+On a model asked on another API it is refused, and one given before the API
+was changed is left out until it is Responses again. If the vendor turns it
+away, the request goes again at the strongest level the vendor names.
+
 In the app the same override is in a model's settings, under "Not in its
 list": the levels ticked replace the list's, and none ticked is the list's
-again. Beside it, "Serves Fast" (`modelFastOffered`) says a model on a
+again. Persistent is among them where the provider has a Responses URL, greyed
+while the model is asked on another API. Beside it, "Serves Fast" (`modelFastOffered`) says a model on a
 provider you added by its address serves Codex's Fast though its list
 offers no service tier: Codex is offered Fast on it and the `priority` an
 agent asks for is sent. It never makes Fast the default. If the upstream
@@ -2835,6 +2856,22 @@ each of these groups ordered by the share used.
   streamed answers took to their first token and how many tokens a second
   they wrote after it, newer answers counting more (a 20-minute
   half-life), and ranks them by the time a 200-token reply would take.
+  A request bigger than those it was timed by (images in it, a very long
+  conversation) counts what it takes more to go up, too, where the upload
+  was measured in the last hour. No request is sent to measure it, and
+  only a big one tells, as the buffers on the way take a smaller one
+  whole. On a Mac that is from about 1 to 1.5 MB sent directly, 2 to 5 MB
+  through a proxy on your computer. On Linux such a proxy can take a
+  request of several MB at once (6 MB over HTTP/1.1, seen in magpie's own
+  tests), and then nothing is measured. From what size other ways tell
+  on Linux, and any on Windows, wasn't measured. Where it is measured
+  on Linux, the upload speed can read higher than it is, so a provider
+  with a slow upload may not be put behind (seen in magpie's own tests;
+  how often on a real connection wasn't measured). Until one such
+  request has gone there in the last hour, the order is as it is
+  without it, and requests a plugin or a CLI sends itself are never
+  measured. The Routing page says how fast a try's request went up
+  beside the time it took ("Sending 3.2 s (310 KB/s)").
   Those within a tenth of each other count as alike and keep their order.
   One with no answer in the last hour isn't measured: one request in five
   goes to such a one, so a channel that was slow once is tried again, and
@@ -4039,7 +4076,10 @@ have none of them:
   API's words (`reasoning_effort`, `reasoning.effort`, Anthropic's
   `output_config` effort or thinking budget as the nearest level), before a
   routing group or the model's own levels changed it. `effort` is still
-  the one the model took.
+  the one the model took. Codex's Persistent reads `persistent` in both
+  here, in `/v1/magpie/route` and in `--csv`: the Responses API says it as
+  `disabled`, the word `usage.jsonl` keeps. Any other API's `disabled` is
+  given as it was said.
 - `upstream_status`: the HTTP status of the vendor's reply to the
   request's last try, which may differ from `status`, what magpie
   answered its client (a fallback after a 500, a reply magpie rewrote).
@@ -4737,14 +4777,17 @@ make release-linux    # dist/: the Linux app for this machine's arch
 The release targets and `make app` pack the UI's files into one zip first
 (`make assets-pack`, `build/assetpack`; embedded by `-tags packedassets`),
 which takes about 6 MB off each binary. Each file's SHA-256 goes in as its
-entry's comment, so a page load names its scripts without unpacking them.
-`make assets-pack` also writes the page's scripts in ASCII (`internal/jsascii`:
-WebKit keeps a script with one character past Latin-1 at two bytes a character
-for as long as a window is open). `build/datapack` gzips the JSON snapshots the
-library's market and Codex's catalog ship with, about 0.9 MB more. The chat
-page's zip goes in with its text as Zstandard and without the KaTeX .woff and
-.ttf fonts no browser loads beside their .woff2 (`build/chatpack`), about 0.6
-MB more. `make build`, `make cli` and the tests embed the tree as it is.
+entry's comment, so a page load names its scripts without unpacking them. `make
+assets-pack` also writes the page's scripts without their comments and
+indentation, every statement on its own line still (`internal/jsslim`, which
+reads what it wrote again and stops the build when it isn't the same script),
+and in ASCII (`internal/jsascii`: WebKit keeps a script with one character past
+Latin-1 at two bytes a character for as long as a window is open).
+`build/datapack` gzips the JSON snapshots the library's market and Codex's
+catalog ship with, about 0.9 MB more. The chat page's zip goes in with its text
+as Zstandard and without the KaTeX .woff and .ttf fonts no browser loads beside
+their .woff2 (`build/chatpack`), about 0.6 MB more. `make build`, `make cli`
+and the tests embed the tree as it is.
 
 Linux needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` for the app build
 (the Makefile adds the `gtk3` tag; with plain `go build`, pass `-tags gtk3`);
@@ -5447,7 +5490,9 @@ below). The usage history comes
 along too (unless `--no-usage`): every call in `usage.jsonl`, gzipped, and
 the quota cards' history. Restoring merges it with the history there: a call
 already there is never added again, so restoring the same backup twice counts
-nothing twice (`magpie restore --no-usage` leaves it out). Piped
+nothing twice (`magpie restore --no-usage` leaves it out). The labels you put
+on sessions go with the usage history, and are merged the same way: of two
+changes to one label of a session, the later stands. Piped
 in, the passphrase is the first line of stdin.
 
 ### Keeping machines in sync
@@ -5966,6 +6011,12 @@ The gateway and usage:
   client, and the `client_metadata` of Codex's last Responses body, for a
   test asked as that client (from the CLI too)
 - `gateway-sessions-hidden.json` — gateway sessions you deleted
+- `session-labels.json` — the labels you put on sessions: each session's id,
+  its labels and when each was put on or taken off (0600). It goes to your
+  other computers with shared usage, and into a backup with its usage history
+- `session-titles.json` — with session titles shared by sync
+  (`session-titles=yes`), the masked titles this computer has put on the
+  server (0600). It goes once they are off the server again
 - `kept-calls/` — what the calls of sessions you deleted, or whose files
   went, spent, numbers only, so Usage still counts them
 

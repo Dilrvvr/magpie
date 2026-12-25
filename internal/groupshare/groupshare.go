@@ -87,6 +87,9 @@ type Mine struct {
 	// Sum is the content (sumOf) the group here had as Version, by which
 	// one changed here since is told: "" when it can't be
 	Sum string `json:"sum,omitempty"`
+	// Here is what the group here goes by for Title and Description; nil
+	// when an older magpie shared it (here)
+	Here *Here `json:"here,omitempty"`
 }
 
 // From is the shared group a group here was imported from.
@@ -98,6 +101,8 @@ type From struct {
 	// Seen is the newest version the user was told of and passed over:
 	// not offered again
 	Seen int `json:"seen,omitempty"`
+	// Here is Mine.Here of the group made of it
+	Here *Here `json:"here,omitempty"`
 }
 
 // Retired is a link a group shared before it was removed: kept, with its
@@ -113,6 +118,9 @@ type record struct {
 	Mine    map[string]Mine `json:"mine,omitempty"`
 	From    map[string]From `json:"from,omitempty"`
 	Retired []Retired       `json:"retired,omitempty"`
+	// Patterns is what each group here has for a pattern of its share whose
+	// provider isn't here (provider.WithPatterns), by group and pattern
+	Patterns map[string]map[string]string `json:"patterns,omitempty"`
 	// Ever: a group was imported from a link here once, so the daily
 	// report goes on, saying none is used when those were removed
 	Ever bool `json:"ever,omitempty"`
@@ -161,6 +169,10 @@ func move(ids map[string]string) {
 		if f, ok := r.From[from]; ok {
 			r.From[to], changed = f, true
 			delete(r.From, from)
+		}
+		if p, ok := r.Patterns[from]; ok {
+			r.Patterns[to], changed = p, true
+			delete(r.Patterns, from)
 		}
 	}
 	if err == nil && changed {
@@ -229,6 +241,10 @@ func forget(ids []string) {
 	for _, gid := range ids {
 		if _, ok := r.From[gid]; ok {
 			delete(r.From, gid)
+			changed = true
+		}
+		if _, ok := r.Patterns[gid]; ok {
+			delete(r.Patterns, gid)
 			changed = true
 		}
 		if m, ok := r.Mine[gid]; ok {
@@ -335,6 +351,7 @@ func PublishOver(ctx context.Context, gid string, meta Meta, over int) (Mine, er
 	if err != nil {
 		return Mine{}, err
 	}
+	g, _ := groupOf(gid)
 	talkMu.Lock()
 	defer talkMu.Unlock()
 	r, _, err := current()
@@ -375,7 +392,7 @@ func PublishOver(ctx context.Context, gid string, meta Meta, over int) (Mine, er
 		// so names an older magpie left there (provider.Publicly) are
 		// never taken for already gone
 		p, _, ferr := fetch(ctx, old.ID, old.Token)
-		if ferr != nil || p.Version != no.Version || metaOf(p) != meta || !sameGroup(s, p.Group) {
+		if ferr != nil || p.Version != no.Version || metaOf(p) != meta || p.Group.Group.Name != s.Group.Name || !sameGroup(s, p.Group) {
 			return Mine{}, &NewerError{URL: old.URL, Version: no.Version}
 		}
 		got.Version, err = p.Version, nil
@@ -384,6 +401,7 @@ func PublishOver(ctx context.Context, gid string, meta Meta, over int) (Mine, er
 		return Mine{}, err
 	}
 	m := Mine{Meta: meta, ID: got.ID, URL: got.URL, Token: got.Token, Version: got.Version, At: time.Now().UTC(), Auto: old.Auto, Sum: sumOf(s)}
+	m.Here = sent(g, meta, old, had)
 	if had {
 		m.ID, m.URL, m.Token = old.ID, old.URL, old.Token
 	}
@@ -478,6 +496,17 @@ type Page struct {
 	Likes       int                  `json:"likes,omitempty"`
 }
 
+// Shared is the page's group read as one pasted from a chat is
+// (provider.ReadShared): the site's word for it is no more than its
+// author's, so it is imported from this and never from Group.
+func (p Page) Shared() (provider.SharedGroup, error) {
+	b, err := json.Marshal(p.Group)
+	if err != nil {
+		return provider.SharedGroup{}, err
+	}
+	return provider.ReadShared(string(b))
+}
+
 // Fetch is shared group id.
 func Fetch(ctx context.Context, id string) (Page, error) {
 	p, _, err := fetch(ctx, id, "")
@@ -527,6 +556,10 @@ type Card struct {
 	Likes       int      `json:"likes,omitempty"`
 	// Match are its patterns
 	Match []string `json:"match,omitempty"`
+	// Named are the models it names of its patterns' providers other than
+	// as members (its weights, its rules): what a pattern's stand-in here
+	// is told by (provider.WithPatterns)
+	Named []string `json:"named,omitempty"`
 	// Here is how many of the Of models it names this magpie can serve
 	// and patterns match (provider.SharedHere)
 	Here int `json:"here"`
@@ -554,6 +587,11 @@ func sortOf(sort string) string {
 	return "top"
 }
 
+// countFor is how long a page of the gallery is counted for: what others
+// put there doesn't hold up the page, and a group past it shows no count,
+// as one that names no model.
+var countFor = 5 * time.Second
+
 // List is a page of the gallery: sort "top" (most used), "hot" (most
 // popular this week), "liked" (most liked) or "new", any other top; q
 // what the user searches for.
@@ -574,6 +612,7 @@ func List(ctx context.Context, sort, q string, page int) (Gallery, error) {
 		return g, err
 	}
 	mine, from, liked := Shared(), Sources(), Liked()
+	at := time.Now()
 	for i := range g.Groups {
 		c := &g.Groups[i]
 		// two of the sharer's own providers are both "custom/*"
@@ -584,7 +623,6 @@ func List(ctx context.Context, sort, q string, page int) (Gallery, error) {
 			}
 		}
 		c.Match = match
-		c.Here, c.Of = provider.SharedHere(c.Members, c.Match)
 		c.Liked = slices.Contains(liked, c.ID)
 		for _, m := range mine {
 			c.Mine = c.Mine || m.ID == c.ID
@@ -593,6 +631,9 @@ func List(ctx context.Context, sort, q string, page int) (Gallery, error) {
 			if f.ID == c.ID {
 				c.Imported = gid
 			}
+		}
+		if time.Since(at) < countFor {
+			c.Here, c.Of = provider.SharedHere(provider.Group{ID: c.Imported, Members: c.Members, Match: c.Match, Placed: c.Named}, Patterns(c.Imported))
 		}
 	}
 	if g.Groups == nil {
@@ -604,23 +645,51 @@ func List(ctx context.Context, sort, q string, page int) (Gallery, error) {
 // Imported records that group gid here was imported from page, for
 // Updates to tell the user of the author's newer versions; one that is
 // shared there by this computer (Mine) took a version another computer
-// put up, and its next update is of that one.
-func Imported(gid string, page Page) error {
+// put up, and its next update is of that one. own is the words of it that
+// stayed the user's (Worded).
+func Imported(gid string, page Page, own Own) error {
 	updates.Lock()
 	updates.at = time.Time{}
 	updates.Unlock()
-	sum := sumHere(gid, page)
+	sum, here := sumHere(gid, page), words(gid, own)
 	return change(func(r *record) {
 		if m, ok := r.Mine[gid]; ok && m.ID == page.ID {
 			m.Meta, m.Version, m.At, m.Sum = metaOf(page), page.Version, time.Now().UTC(), sum
+			m.Here = here
 			r.Mine[gid] = m
 			return
 		}
 		if r.From == nil {
 			r.From = map[string]From{}
 		}
-		r.From[gid] = From{ID: page.ID, Version: page.Version, Title: page.Title, At: time.Now().UTC()}
+		r.From[gid] = From{ID: page.ID, Version: page.Version, Title: page.Title, At: time.Now().UTC(), Here: here}
 		r.Ever = true
+	})
+}
+
+// Patterns is what the user took group gid's shared patterns as, when it
+// was imported (KeepPatterns).
+func Patterns(gid string) map[string]string {
+	mu.Lock()
+	defer mu.Unlock()
+	r, _ := read()
+	return r.Patterns[gid]
+}
+
+// KeepPatterns keeps what group gid, just imported, has for the patterns
+// of its share (provider.Imported.Patterns), so its next version has the
+// same and not the share's again.
+func KeepPatterns(gid string, use map[string]string) error {
+	if len(use) == 0 && len(Patterns(gid)) == 0 {
+		return nil
+	}
+	return change(func(r *record) {
+		if r.Patterns == nil {
+			r.Patterns = map[string]map[string]string{}
+		}
+		if r.Patterns[gid] = use; len(use) == 0 {
+			delete(r.Patterns, gid)
+		}
 	})
 }
 

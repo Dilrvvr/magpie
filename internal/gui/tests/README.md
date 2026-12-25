@@ -44,6 +44,17 @@ picked as one animation of its own, not a style write each frame
 `MAGPIE_ASSETS` selects older assets to see it fail, `BROWSER`, `LANGS`
 and `WIDTHS` narrow a run.
 
+# context-mode and old Node.js
+
+`library-ctxmode-node.test.cjs` checks what context-mode's tab says about
+Node.js (999gml269557 on X: several installed, and only "too old" said).
+With none new enough, the ones that are here are named with where they are
+and nothing can be switched on; with one that is, only an agent that runs
+context-mode on the terminal's own old one (Pi) says so, and it can be
+switched off but not on. In five languages at 980px and 380px, Chromium and
+WebKit; `MAGPIE_ASSETS` selects older assets to see it fail, `BROWSER`
+narrows a run.
+
 # Dropdown browser regression
 
 `library-bring-in-pinned.test.cjs` checks that Bring in stays at the foot
@@ -544,7 +555,10 @@ its button after Library's and gone with the Library off, a row per
 artifact newest first naming the agent and, with more than one, its
 versions; a click opens the newest, the menu copies its link, opens an
 earlier version from the app's menu (none with one version) and deletes it
-after asking, with no click opening the row twice. None says so, and a
+after asking, with no click opening the row twice. Its share sheet shares
+on the internet and on the local network, each stopped by itself, and says
+why where the network can't be used; on another network than the page was
+shared on, one click shares it there. None says so, and a
 find field shows from 8. Every language, both engines, a window at 1000
 and 560 and a browser at 420, with no sideways scroll and the API faked.
 
@@ -780,6 +794,17 @@ at 440px, in English, Chinese, Japanese and German on Chromium and WebKit.
 
 ```sh
 node --test internal/gui/tests/agent-unreachable.test.cjs
+```
+
+`agent-notice-button.test.cjs` checks that what is off with an agent names the
+button that puts it right as the button beside it does (#2867): every notice
+in `NOTICES` that quotes a button, with the drift it comes with, and the short
+line of an agent used past magpie, in the window at 980px and the tray panel at
+440px, in every language on Chromium and WebKit. A new notice that quotes
+something fails it until it is listed.
+
+```sh
+node --test internal/gui/tests/agent-notice-button.test.cjs
 ```
 
 `model-unserved.test.cjs` checks an agent on a model magpie can't serve any
@@ -2007,6 +2032,16 @@ opened again with the heights known, no card in sight may move. All five
 languages, 1100px and 420px, Chromium and WebKit; the API is faked.
 `MAGPIE_ASSETS` selects older assets for the failing comparison.
 
+`usage-columns.test.cjs` checks how many Usage cards stand side by side
+(VIDDsys39 on X): two that fit at 260px do from 560px up, a tall one beside
+a short one too, and Settings › Usage › Advanced › Allowance card columns
+keeps 1 to 4 at 560, 700, 980 and 1400px, each name in sight, a narrow
+card's windows one under another and nothing past a card; two at most in
+magpie web at 390px. The pick is saved, kept by another setting's save and
+redraws the cards. Chinese and German for the cards, six languages for the
+row, Chromium and WebKit; the API is faked. `MAGPIE_ASSETS` selects older
+assets for the failing comparison.
+
 `usage-quota-head-fit.test.cjs` checks Usage's Allowances head at 900px and
 420px on desktop, in all five languages and both engines, with a single
 DeepSeek balance card and with Used/Left present (#8175). The Cards/Table
@@ -2403,6 +2438,15 @@ the new language, and going back asks for nothing; set in another window, it
 follows; its words unreadable, it stays in the language it had, asks no more
 than twice and follows once they can be read. Chromium and WebKit; `BROWSER`
 narrows a run.
+
+`styles-let-go.test.cjs` switches between Agents and Providers and counts the
+rule `letStylesGo` (app.js) puts in a sheet and takes out, which makes WebKit
+let go of the styles it kept of pages shown before: none after seven
+switches, nor while pages are being switched; one once the page rests after
+the eighth, none after that, and one more after eight more. The sheet is left
+empty, and a CSS animation that was running goes on as the same one. The
+browser's memory can't be read there: it was measured in a real window.
+Chromium and WebKit; `BROWSER` narrows a run.
 
 `window-shown-keeps-labels.test.cjs` hides and shows the window and the
 tray panel as the app tells the page (Fishking Li on Discord: on Windows

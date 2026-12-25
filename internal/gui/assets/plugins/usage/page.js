@@ -2086,12 +2086,13 @@ function redrawSpendCards() {
 }
 // overviewCards: the cards the Overview draws (withSpendCards), a
 // provider's keys sharing one balance already one card (sharedBalances),
-// the hidden left out
+// the hidden left out, then the accounts left with no window that stand
+// beside no other of their provider (besideShown)
 function overviewCards(list) {
   const hid = hiddenCards();
-  list = sharedBalances(list.filter((q) => !modelsAllOff(q)));
+  list = sharedBalances(list);
   list = hid.size ? list.filter((q) => !hid.has(cardHideKey(q)) || cardPeeked(q)) : list;
-  return list.map(withoutHiddenRows);
+  return besideShown(list, modelsAllOff, (q) => !quotaSilent(q)).map(withoutHiddenRows);
 }
 // A provider's cards can be shown inside another's on the Overview
 // (FrankYa25198244 on X: a relay's own quota source, a custom provider
@@ -2302,13 +2303,29 @@ function withoutHiddenRows(q) {
 // withoutModelsOff: q less the windows that count only models its account
 // was set not to serve (modelsOff, provider.WithModelsOff; Axel Burks on
 // Discord), on the Overview and in the tray panel alone. Unlike a row the
-// user hid, these go even when none is left, and a card left with no row
-// and no balance goes with them (modelsAllOff): the account serves none of
-// what they count. Never a provider's every card: the server leaves those
-// unmarked (keepEachProvider). The windows gone stay with it
-// (modelsOffWindows), for a provider's accounts together to know who else
-// has them (mergeQuotas).
-const modelsAllOff = (q) => !q.error && !q.balance && q.windows?.length > 0 && q.windows.every((w) => w.modelsOff);
+// user hid, these go even when none is left (modelsAllOff): the account
+// serves none of what they count, and its card says No allowance reported
+// beside its provider's others (besideShown). Never a provider's every
+// card: the server leaves those unmarked (keepEachProvider). The windows
+// gone stay with it (modelsOffWindows), for a provider's accounts together
+// to know who else has them (mergeQuotas).
+const modelsAllOff = (q) => quotaSilent(q) && q.windows?.length > 0;
+// quotaSilent: an account with no figure to draw and no error: its reading
+// told no window and no balance, or only windows left out (modelsOff)
+const quotaSilent = (q) => !q.error && !q.balance && !q.spend && (q.windows || []).every((w) => w.modelsOff);
+// besideShown: list less its silent accounts with no other account of
+// their provider in it that is told. Beside one, every account keeps its
+// line, one with nothing to show too (BKDL888 on X: three WorkBuddy AI
+// accounts, two on the Overview, the third gone with its Credits, which
+// count none of the free models he picked, while the others had the free
+// model's own window; nothing said so, and refreshing brought nothing
+// back). Alone, or beside accounts the user hid, it brings no card. A key
+// whose balance is a card of its own has its line there.
+function besideShown(list, silent, told) {
+  const same = (q, x) => x.provider === q.provider;
+  const own = (q, x) => x.balance && (q.key && x.key ? q.key === x.key : q.user === x.user);
+  return list.filter((q) => !silent(q) || list.some((x) => same(q, x) && told(x)) && !list.some((x) => same(q, x) && own(q, x)));
+}
 function withoutModelsOff(q) {
   if (!q.windows?.some((w) => w.modelsOff)) return q;
   const ws = q.windows.filter((w) => !w.modelsOff);
@@ -7184,15 +7201,18 @@ if (mode === "window" && params.get("view") === "usage") {
 // panel's Arrange calls hidden, for list as read or as keyCards puts it
 // (never one it has no card of);
 // away is the vendors the panel leaves out, those and the ones its own
-// Arrange hid (hidden). Here, not in the core, as page.js is in every
-// window.
+// Arrange hid (hidden). An account with nothing to show (quotaSilent) is a
+// card only beside another of its provider that the tab draws as one: not
+// a balance, drawn as a line, nor one turned off. Here, not in the core,
+// as page.js is in every window.
 function panelPageCut(list, peek = () => false, hidden = new Set()) {
   const hid = hiddenCards();
-  list = sharedBalances((list || []).filter((q) => !modelsAllOff(q))).filter((q) => q.balance || q.error || q.windows?.length);
+  const every = sharedBalances(list || []);
+  list = every.filter((q) => !quotaSilent(q));
   // only what this page hid: a vendor left with no card for another reason
   // isn't, as Show could bring nothing back (FakeshadowzZ on X)
   const gone = (p) => list.some((q) => q.provider === p) && list.every((q) => q.provider !== p || cardHideKeys(q).every((k) => hid.has(k)));
-  const kept = list.filter((q) => !hid.has(cardHideKey(q)) || peek(q));
+  const kept = besideShown(every.filter((q) => !hid.has(cardHideKey(q)) || peek(q)), quotaSilent, (q) => !q.off && (q.windows?.some((w) => !w.modelsOff) || q.error && !q.balance));
   // a row hidden first: a balance it repeated is the card's to tell then
   const cards = byUsageOrder(keyCards(kept.map(withoutHiddenRows))).sort(remoteLast);
   const peeked = (p) => list.some((q) => q.provider === p && peek(q));
@@ -7233,7 +7253,9 @@ function cardsShownFor(p) {
 // packUsageNow once this file has run)
 // packUsage lays the Usage cards in 260px columns, each card to the column
 // that ends highest (#860), as tall as what it holds (jen_celeus on X).
-const USAGE_MIN = 260, USAGE_GAP = 7;
+// USAGE_NARROW: the narrowest a card is read at, in the columns Settings
+// asks for.
+const USAGE_MIN = 260, USAGE_NARROW = 125, USAGE_GAP = 7;
 let usagePacked = null, usagePackFrame = 0;
 // usageTall: each card's height as last drawn in full, by its key, kept
 // for the next start (magpie.usageCardTall). A card still
@@ -7282,7 +7304,7 @@ function packUsage() {
   const cards = [...list.children], width = list.clientWidth;
   if (!width || !cards.length) {
     // out of sight: the grid as it is without packing, packed once it shows
-    list.classList.remove("packed");
+    list.classList.remove("packed", "slim");
     list.style.gridTemplateColumns = "";
     for (const c of cards) { c.style.gridArea = ""; c.style.minHeight = ""; }
     usagePacked = null;
@@ -7290,7 +7312,12 @@ function packUsage() {
   }
   // sorted: a drag keeps the columns it was shown in
   const keys = cards.map((c) => c.dataset.key || "").sort().join();
-  const most = Math.max(1, Math.min(cards.length, Math.floor((width + USAGE_GAP) / (USAGE_MIN + USAGE_GAP))));
+  // as many columns as Settings asks for (cardColumns), narrow ones too, or
+  // as many as fit whole; one fewer where a tall card leaves the others'
+  // empty, but two that fit stay two (VIDDsys39 on X)
+  const min = cardColumns ? USAGE_NARROW : USAGE_MIN;
+  const most = Math.max(1, Math.min(cards.length, cardColumns || cards.length, Math.floor((width + USAGE_GAP) / (min + USAGE_GAP))));
+  const least = cardColumns || most < 3 ? most : most - 1;
   const place = (n, hs) => {
     const { at, ends } = usagePlace(n, hs);
     const tall = Math.max(...ends) - USAGE_GAP;
@@ -7306,10 +7333,15 @@ function packUsage() {
     held = usageWaits(cards, hs);
     return foldedHeights(cards, hs);
   };
-  const columns = (n) => { list.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`; };
+  const columns = (n) => {
+    list.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
+    list.classList.toggle("slim", !!cardColumns && n > 1 && (width + USAGE_GAP) / n - USAGE_GAP < USAGE_MIN);
+  };
   let best;
-  if (usagePacked && usagePacked.most === most && usagePacked.keys === keys && list.classList.contains("packed")) {
-    // the same cards, as many columns fitting: the columns as they are
+  if (usagePacked && usagePacked.most === most && usagePacked.least === least && usagePacked.keys === keys && list.classList.contains("packed")) {
+    // the same cards, as many columns fitting: the columns as they are, a
+    // fixed number's narrower or wider with the window
+    if (cardColumns) columns(usagePacked.n);
     best = place(usagePacked.n, heights());
   } else {
     list.classList.remove("packed");
@@ -7317,8 +7349,8 @@ function packUsage() {
     // while cards are still to come, the columns they were last seen
     // whole in ("#" + how many fit): the heights kept are that width's
     const waits = cards.some((c) => usageWaiting(c.dataset.key)), kept = usageTall["#" + most];
-    for (let n = most; n >= Math.max(1, most - 1); n--) {
-      if (waits && kept && n !== kept && kept >= most - 1 && kept <= most) continue;
+    for (let n = most; n >= least; n--) {
+      if (waits && kept && n !== kept && kept >= least && kept <= most) continue;
       columns(n);
       const p = place(n, heights());
       if (!best) best = p;
@@ -7328,8 +7360,8 @@ function packUsage() {
     columns(best.n);
     best = place(best.n, heights());
   }
-  usagePacked = { most, keys, n: best.n };
-  if (!held.some(Boolean) && !cards.some((c) => usageWaiting(c.dataset.key)) && usageTall["#" + most] !== best.n) { usageTall["#" + most] = best.n; usageTallKeep(); }
+  usagePacked = { most, least, keys, n: best.n };
+  if (!cardColumns && !held.some(Boolean) && !cards.some((c) => usageWaiting(c.dataset.key)) && usageTall["#" + most] !== best.n) { usageTall["#" + most] = best.n; usageTallKeep(); }
   list.classList.add("packed");
   const allFolded = cards.every((c) => c.dataset.folded);
   best.at.forEach(([c, top, h], i) => {

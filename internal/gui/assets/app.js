@@ -23,6 +23,19 @@ window.magpieWindowVisibility = (v) => {
   document.dispatchEvent(new Event("visibilitychange"));
 };
 addEventListener("focus", () => magpieWindowVisibility(true)); // focused is on screen
+// onSight tells fn whether e can be seen, as that changes: on screen, on
+// the page that is open, in a window that isn't hidden. What draws by the
+// frame asks for frames only then: one asked for draws the whole window.
+function onSight(e, fn) {
+  let on;
+  const tell = () => fn(on && !document.hidden), io = new IntersectionObserver((es) => {
+    on = es.at(-1).isIntersecting;
+    document[on ? "addEventListener" : "removeEventListener"]("visibilitychange", tell);
+    tell();
+  });
+  io.observe(e);
+  return io;
+}
 // kept: magpie.<k> in localStorage as JSON; d when none, not d's kind or
 // unreadable. keep writes one, for this time only if it can't be kept
 function kept(k, d) { try { const v = JSON.parse(localStorage.getItem("magpie." + k)); return v && typeof v == typeof d && Array.isArray(v) == Array.isArray(d) ? v : d; } catch { return d; } }
@@ -228,6 +241,7 @@ async function api(path, body, heads, signal) {
     if (data?.changed) err.changed = data.changed; // an undo's parts changed since (davsync/undo-sync)
     if (data?.reasons) data.detail = reasonWords(JSON.parse(data.reasons));
     if (data?.said) err.message = t(data.said, data); // an i18n.js key (api.go)
+    if (data?.lines) err.message = JSON.parse(data.lines).map((l) => l.said ? t(l.said, l) : l.error).join("\n"); // several of them, or errors' own words
     // over a limit: a plugin's page is handed the code with the words (#5688)
     if (data?.code === "options_too_large" || data?.code === "too_large") err.code = data.code;
     // an account the agent is signed in to, refused removal while it has
@@ -484,7 +498,7 @@ function saidOk(msg, ms, a, c, notice = state.notice) {
   status(notice ? withNotice(msg, notice) : msg, notice ? "warn" : "ok", notice ? 9000 : ms);
 }
 // statusErr: a failed call's message, as the status line's error
-function statusErr(e) { status(tNotice(e.message), "err"); }
+function statusErr(e) { status(tRefusal(e.message), "err"); }
 function statusTErr(e) { status(t(e.message), "err"); }
 function settingsErr(e) { statusTErr(e); renderSettings(); }
 function status(msg, kind = "", ms = kind === "err" ? 8000 : 3500, act) {
@@ -6678,7 +6692,7 @@ $("#pvSelect").onclick = async () => await leaveDraft() && import("./pvpick.js")
 let pvQuery = "";
 function providerText(p, row) {
   const a = p.account;
-  return [row.textContent, p.id, p.name, p.preset, p.host, p.chat, p.responses, p.anthropic, p.gemini,
+  return [row.textContent, p.id, p.name, p.vendorName, p.preset, p.host, p.chat, p.responses, p.anthropic, p.gemini,
     a?.user, a?.agentName, a?.plan, ...(a?.logins || []).flatMap((l) => [l.user, l.plan]),
     ...Object.values(p.accountNames || {}), ...Object.values(p.accountUsers || {}), ...(p.keyList || []).map((k) => k.name),
   ].filter(Boolean).join(" ").toLowerCase();
@@ -8370,7 +8384,7 @@ function limitRestBody(body, d) {
 function advancedSet(d, p) {
   return (d.headers || []).some(([k]) => (k || "").trim()) || !!(d.extraBody || "").trim() || !!(d.replyHeaders || d.passHeaders || "").trim() ||
     !!d.proxyMode || Object.values(d.accountProxies || {}).some((x) => x?.mode) || Object.values({ ...d.keyPriceRates, ...(d.endpointPriceRates || p?.endpointPriceRates) }).some((v) => String(v).trim()) ||
-    [d.concurrency, d.maxAccounts, d.queueLimit, d.queueWait, d.firstToken, d.maxRPM, d.maxSessions, d.priceRate, d.topUpRate ?? p?.topUpRate, d.contexts, d.outputs, d.compacts].some((v) => String(v ?? "").trim()) ||
+    [d.concurrency, d.maxAccounts, d.queueLimit, d.queueWait, d.firstToken, d.maxRPM, d.maxSessions, d.priceRate, d.topUpRate ?? p?.topUpRate, d.contexts, d.outputs, d.compacts, p?.displayName].some((v) => String(v ?? "").trim()) ||
     !!d.rateWindows?.length ||
     !!(d.searches || d.authHeader || d.passUserAgent === false || d.unredacted || d.countFree || d.billing || d.pinUpstream || d.nativeCompaction || d.balanceToken || d.limitRestOff || d.rateRestOff || d.limitRestCap || d.noQueue || d.retryInPlaceOff || d.retryCount != null || d.retryCodes || d.passCodes || d.noBalanceProbe || d.http1 || d.socket || d.imageFilesOff || d.nativeFetch || d.flex || d.passErrors || p?.streamOff || p?.streamOnly || p?.replayReasoning || d.clientCert || d.serverCA || d.serverPin || d.resolve) ||
     !!d.fallback?.length || !!(p?.balanceToken?.set || p?.maxImages || p?.imageSide || p?.budgets) ||
@@ -8789,7 +8803,7 @@ function iconPicker(ed) {
         draw();
         syncHead();
       } catch (e) {
-        if (current()) editorError(e.message);
+        if (current()) editorError(tRefusal(e.message));
       }
     };
     const choose = el("button", "text", t("Choose a picture…"));
@@ -8847,7 +8861,7 @@ function iconPicker(ed) {
       if (!moreIcons) {
         builtin.disabled = true;
         try { moreIcons = (await import("./providericons.js")).MORE_ICONS; }
-        catch (e) { if (current()) editorError(e.message); return; }
+        catch (e) { if (current()) editorError(tRefusal(e.message)); return; }
         finally { builtin.disabled = false; }
         if (!current()) return;
       }
@@ -8935,9 +8949,9 @@ const BIRD = `<svg viewBox="0 0 44 44"><use href="#bird" clip-path="url(#bird-bo
 const SKEL = ".skeleton, .pm-card.ghost .sk, .pm-rec.ghost .sk";
 // the skeletons a reader sees now: on screen, big enough to stand on, and
 // not under a dialog or out of their scroller
-function skelSeen() {
+function skelSeen(of = document.querySelectorAll(SKEL)) {
   const out = [];
-  for (const s of document.querySelectorAll(SKEL)) {
+  for (const s of of) {
     const r = s.getBoundingClientRect();
     if (r.width < 16 || r.height < 4 || r.top < 24 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) continue;
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 3));
@@ -8946,14 +8960,16 @@ function skelSeen() {
   }
   return out;
 }
-// It looks every 250ms only while a skeleton is in the page: an observer
-// starts the look when one is added, the look stops itself once none is
-// left, and with the bird turned off neither runs (a 1-core server:
+// It looks every 250ms only while a skeleton is in sight: one observer
+// hears of each skeleton added, another says which of them are on screen,
+// and the look stops itself once none is. One left in a page the reader
+// went away from while it loaded is in sight of nobody: it kept the whole
+// document searched 4 times a second until that page was opened again.
+// With the bird turned off none of them runs (a 1-core server:
 // Yayoi_no_yume on X). With motion reduced the bird never comes, so the
-// look stops and only the observer waits: it went on 4 times a second for
-// a skeleton left in the page while "Reduce motion" was on (氘氚 on
-// Discord).
+// look doesn't either (氘氚 on Discord).
 let skelSince = 0, skelFlying = false, skelTick = 0;
+const skelIn = new Set();
 // Once come, the bird lands three times (~1.6s) before a read goes in (the
 // owner, 10-30). At most 3s: a hidden window draws no frames.
 let skelGate = null, skelWaiting = 0;
@@ -8962,24 +8978,34 @@ async function skelHold() {
   skelWaiting++;
   try { await skelGate; } finally { skelWaiting--; }
 }
+const skelLook = new IntersectionObserver((es) => {
+  for (const { target: s, isIntersecting: on } of es) {
+    on ? skelIn.add(s) : skelIn.delete(s);
+    s.isConnected || skelLook.unobserve(s);
+  }
+  if (!skelIn.size || skelTick || calm()) return;
+  skelTick = setInterval(() => {
+    for (const s of skelIn) s.isConnected && s.matches(SKEL) || skelIn.delete(s);
+    if (calm() || !skelFlying && !skelIn.size) return (clearInterval(skelTick), skelTick = skelSince = 0);
+    if (skelFlying || document.hidden) return (skelSince = 0);
+    if (!skelSince) return (skelSince = Date.now());
+    if (Date.now() - skelSince >= 450 && skelSeen(skelIn).length) skelBird();
+  }, 250);
+});
+const skelFind = (n) => { for (const s of n.querySelectorAll(SKEL)) skelLook.observe(s); };
 const skelAdded = new MutationObserver((recs) => {
-  for (const r of recs) for (const n of r.addedNodes) if (n.nodeType === 1 && (n.matches(SKEL) || n.querySelector(SKEL))) return skelWatch();
+  for (const r of recs) for (const n of r.addedNodes) if (n.nodeType === 1) n.matches(SKEL) && skelLook.observe(n), skelFind(n);
 });
 function skelWatch() {
   if (birdOff()) {
     clearInterval(skelTick);
     skelTick = skelSince = 0;
+    skelIn.clear();
+    skelLook.disconnect();
     return skelAdded.disconnect();
   }
-  if (skelTick) return;
-  if (calm() || !document.querySelector(SKEL)) return skelAdded.observe(document.body, { childList: true, subtree: true });
-  skelAdded.disconnect();
-  skelTick = setInterval(() => {
-    if (calm() || !skelFlying && !document.querySelector(SKEL)) return (skelSince = 0, clearInterval(skelTick), skelTick = 0, skelWatch());
-    if (skelFlying || document.hidden) return (skelSince = 0);
-    if (!skelSince) return (skelSince = Date.now());
-    if (Date.now() - skelSince >= 450 && skelSeen().length) skelBird();
-  }, 250);
+  skelAdded.observe(document.body, { childList: true, subtree: true });
+  skelFind(document);
 }
 skelWatch();
 // A form row whose control starts with a text field is set at its top,
@@ -10030,6 +10056,7 @@ function drawEditor(p, presetID) {
       if (!prefs) loadSettings().then(draw, () => {});
       advIn.append(...field(t("Codex client"), box, t("Which Codex requests to your ChatGPT accounts say they come from: the CLI or the desktop app")));
     }
+    advImport("Display name", import("./dispname.js"), (at) => dispName(p, draft, at));
     // a subscription's window too: Codex's backend says 272K for models
     // that take 872K (#120)
     const cx = input(draft.contexts || "", t("e.g. 128k · or gpt-6=1m, comma separated"));
@@ -10098,10 +10125,10 @@ function drawEditor(p, presetID) {
       if (priceTypedError(ed)) return;
       const picked = accountModelsDraft(p);
       if (picked === false) return pickError();
-      const body = { id: p.id, models: chosenIds(), byHand: addedIds(), match: draft.match, noModels: noneChosen(), bestInFamily: bestChosen(), freeOnly: freeChosen(), ...awayDropped(p), unlisted: draft.unlisted, ...self.mediaHidden?.(draft), fallback: draft.fallback, contexts: cx.map, outputs: ox.map, compacts: cpx.map, maxImages, imageSide: self.imageSideOf?.(ed), proxy, accountProxies: own.map, maxConcurrency, maxAccounts, ...queue, priceRate, rateWindows, modelPrefs: modelPrefsOfDraft(), pinUpstream: !!draft.pinUpstream, unredacted: !!draft.unredacted, countFree: !!draft.countFree, billing: draft.billing || "", ...(p.carriesCompaction && { nativeCompaction: !!draft.nativeCompaction }), ...(p.takesSocket && { socket: draft.socket || "" }), ...routingOfDraft(p) };
+      const body = { id: p.id, models: chosenIds(), byHand: addedIds(), match: draft.match, noModels: noneChosen(), bestInFamily: bestChosen(), freeOnly: freeChosen(), ...awayDropped(p), unlisted: draft.unlisted, ...self.mediaHidden?.(draft), fallback: draft.fallback, contexts: cx.map, outputs: ox.map, compacts: cpx.map, maxImages, imageSide: self.imageSideOf?.(ed), proxy, accountProxies: own.map, maxConcurrency, maxAccounts, ...queue, priceRate, rateWindows, modelPrefs: modelPrefsOfDraft(), pinUpstream: !!draft.pinUpstream, unredacted: !!draft.unredacted, countFree: !!draft.countFree, billing: draft.billing || "", ...(p.carriesCompaction && { nativeCompaction: !!draft.nativeCompaction }), ...(p.takesSocket && { socket: draft.socket || "" }), displayName: draft.displayName, ...routingOfDraft(p) };
       if (restOff) limitRestBody(body, draft);
       saving(saveBtn, t("Saving…"));
-      saveAccountModelsDraft(picked).then(() => savePluginOptions(subOf(a.agent))).then(() => self.saveGatewayKeys?.(p)).then(() => self.saveAgentAccounts?.(p)).then(() => providerAction("save", body, t("{name} saved", { name: p.name })), (e) => { doneSaving(saveBtn); editorError(e.message || String(e)); }); };
+      saveAccountModelsDraft(picked).then(() => savePluginOptions(subOf(a.agent))).then(() => self.saveGatewayKeys?.(p)).then(() => self.saveAgentAccounts?.(p)).then(() => providerAction("save", body, t("{name} saved", { name: p.name })), (e) => { doneSaving(saveBtn); editorError(tRefusal(e.message || String(e))); }); };
     bar.append(cancel, saveBtn);
     ed.append(bar);
     return ed;
@@ -10870,7 +10897,7 @@ function drawEditor(p, presetID) {
     if (picked === false) return pickError();
     saving(saveBtn, t(isNew ? "Adding…" : "Saving…"));
     const okMsg = t(isNew ? "{name} added" : "{name} saved", { name: draft.name || draft.id });
-    saveAccountModelsDraft(picked).then(() => self.saveGatewayKeys?.(p)).then(() => self.saveAgentAccounts?.(p)).then(() => providerAction("save", body, okMsg), (e) => { doneSaving(saveBtn); editorError(e.message || String(e)); });
+    saveAccountModelsDraft(picked).then(() => self.saveGatewayKeys?.(p)).then(() => self.saveAgentAccounts?.(p)).then(() => providerAction("save", body, okMsg), (e) => { doneSaving(saveBtn); editorError(tRefusal(e.message || String(e))); });
   };
   saveBtn.onclick = save;
   bar.append(cancel, saveBtn);
@@ -15100,7 +15127,7 @@ function renderKeyAccounts(p) {
         providers = await api("keys/import", { id: p.id, key: keys.value, protocol: addingKey.protocol || "" });
       } catch (e) {
         doneSaving(add);
-        if (!editorError(e.message, "err")) statusErr(e);
+        if (!editorError(tRefusal(e.message), "err")) statusErr(e);
         return;
       }
       const { added = 0, had = 0 } = providers;
@@ -15671,7 +15698,7 @@ async function providerAction(action, body, okMsg, base = "provider/") {
         }
       } catch { /* the error below says enough */ }
     }
-    if (!editorError(e.message, "err")) statusErr(e);
+    if (!editorError(tRefusal(e.message), "err")) statusErr(e);
     for (const b of document.querySelectorAll(".editor .busy")) doneSaving(b);
   }
 }
@@ -21598,6 +21625,7 @@ function savePrefs(body) {
       // reads a check-in at 09:00 in UTC+8 at 09:00 there (plugins#1346)
       prefs = await api("settings", { ...prefsKeep(prefs), ...change, clockZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
       if (state) state.settings = prefs;
+      await wordsFor(prefs.lang); // a language just picked
     } catch (e) {
       failed = true;
       statusErr(e);

@@ -1456,8 +1456,15 @@ func agentLine(a *agent.Agent, launch, goos string) string {
 		if launch == "" {
 			launch = a.Bin
 		}
-		ps := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-		return "wsl.exe -d " + ps(a.WSL) + " -e sh -lc " + ps(`exec "${SHELL:-sh}" -lic `+shellQuote(launch))
+		// a double quote in it, as in a model's name or round a control
+		// character, would end the word it is in as PowerShell hands it to
+		// wsl.exe
+		run := proc.ShellQuote(launch)
+		if strings.Contains(run, `"`) {
+			return ""
+		}
+		ps := proc.PowerShellQuote
+		return "wsl.exe -d " + ps(a.WSL) + " -e sh -lc " + ps(`exec "${SHELL:-sh}" -lic `+run)
 	}
 	if launch != "" {
 		return launch
@@ -1468,9 +1475,9 @@ func agentLine(a *agent.Agent, launch, goos string) string {
 	}
 	if bin := a.BinPath(); bin != "" {
 		if goos == "windows" {
-			return "& '" + strings.ReplaceAll(bin, "'", "''") + "'"
+			return "& " + proc.PowerShellQuote(bin)
 		}
-		return shellQuote(bin)
+		return proc.ShellQuote(bin)
 	}
 	return ""
 }
@@ -1488,8 +1495,6 @@ var plainBin = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 
 // agentTerminal is openTerminal, a var so a test opens no terminal.
 var agentTerminal = openTerminal
-
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // openTerminal runs a command in the chosen terminal, the shell left open
 // when the agent quits: on Windows and Linux as terminal_open.go says.

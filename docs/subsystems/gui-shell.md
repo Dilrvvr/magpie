@@ -631,6 +631,9 @@ Over a wallpaper that ground is frosted glass (`--wall-bar` and
 `--wall-bar-blur` in `wallCSS`), as the editor's Save bar and the bars
 over picked rows (`wallBars`) are: the card's whole colour was a black
 block over the picture (chen, 12-23, `wallpaper-frosted-bars.test.cjs`).
+The Save bar's ground is a `::before` too, from ring to ring as the
+heading's is and down to the ring at the group's end; drawn on the bar's
+own box it left the group's glass bare at both sides (chen, 12-27).
 The Gateway page's picked model is glass too, a pointed row's
 (`--wall-hover`) with its ring, where it was a block of the accent; under
 Increase contrast it stays `--sel`. A row is lit only for a model the user
@@ -1473,6 +1476,12 @@ drawn once it is in. Its read overlapped the write, so its answer may be
 older than the write's, and these writes draw no Settings of their own,
 so `loadSettings` in `app.js` reads again 300ms later, until a read that
 no write overlapped draws the page.
+A page or a sheet that needs only what the settings say (Gateway's own
+section, Masking, a group's drafter, the proxy picker) reads them with
+`loadPrefs`, which draws nothing: the rows, about 1,600 elements, are drawn
+when Settings is opened, at the click from what was read, or when a sheet
+borrows them (`rowsStale`). One that shows Settings' own rows calls
+`loadSettings`. Held by `settings-drawn-when-shown.test.cjs`.
 Settings › General's Routing savings (`noSavings`) hides all three, and
 the groups' saving lines, when Off, and On brings all three and the
 lines back, clearing `noSavingsCard`, `noSavingsPanel` and
@@ -2317,7 +2326,7 @@ covers it in both engines, every language and a narrow window.
 - A plan whose usage is told only to a web sign-in has it one click from its card's notice (@Mon01759765219 on X: the tray panel's 「需要登录千问 AI 平台」 could not be clicked). `quotaFixAt` in [`app.js`](../../internal/gui/assets/app.js) imports [`quotafix.js`](../../internal/gui/assets/quotafix.js) for a card whose error may be one; on the Usage page it puts a button after the words (Sign in, in place of Open settings, which opened Advanced while the sign-in is not there), and in the tray panel, full or Minimal, the words themselves become the button, underlined, so the card keeps its size. A Qwen AI platform plan's sign-in starts at once, the same one the editor's *Sign in to the Qwen AI platform ↗* starts (`qianwenSignIn` in [`qianwenplan.js`](../../internal/gui/assets/qianwenplan.js)), for the card's key when the card says one (`signInKey`: that key's own sign-in, a key of another platform account than the provider's, its Change key box's Advanced fold `qianwenKeySignIn` in [`keyedit.js`](../../internal/gui/assets/keyedit.js), `qianwen-key-session.test.cjs`); the notice says Approve the sign-in in your browser… until it ends, and the card is read again then. Baidu Qianfan's console and StepFun's Step Plan sign-ins are brought by a bookmarklet and pasted in the editor, so their notices open the provider's editor (from the panel, the main window's, `window/main?view=providers&edit=`). A card that needs an access key opens Advanced from the Usage page as before; in the panel its notice is still text. `qianwen-plan.test.cjs`, `quota-signin-notice.test.cjs`.
 - A window that a community plugin serves in another way names it (`QuotaWindow.Plugin`, its link's words `PluginSays`): a Mistral Vibe key's *Requests from magpie* row names the Mistral Vibe plugin, which spends the Vibe month (dalek on Discord asked how to use it). `quotaWindows` imports [`quotafix.js`](../../internal/gui/assets/quotafix.js) for such a window, and `quotaPlugin` puts the words, as a link, on the window's second line (`.quota-reset`): it opens Discover looking for the plugin's provider id (`openPlugins`) while the plugin isn't installed, its sign-in (`pluginSignIn`) while it is and isn't signed in, and is gone once it is signed in (`providers.plugins`, by `pid`). A providers list that can't be read shows no link. A past cycle's card has none. `mistral-vibe-plugin-link.test.cjs`.
 - The Providers page has a search box over its list (#1614, `findProviders` in [`app.js`](../../internal/gui/assets/app.js)): the words typed keep the rows, on and off, whose text or data say them all: name, id, preset, addresses, every model's id and name, the account's user and plan and each login's, account names and key names. The Turned off fold stays open while searching; Escape or clearing the box shows every row and the fold as it was. A row that is on reorders by dragging its logo, Alt+↑/↓, Alt+Shift+↑/↓ (top, bottom) or its right-click menu (`pvMenu` in [`pvgroups.js`](../../internal/gui/assets/pvgroups.js), imported on the first right-click: Move to top, Move up, Move down, Move to bottom, Move to group). While searching, a step or a drop moves it among the rows shown (it takes the place of the row it passes, `stepProvider`, `shownToOn`) and the hidden ones keep their order; Move to top and Move to bottom go to the ends of the whole list. Every move saves the whole order through `POST /api/providers/arrange`. See `provider-find.test.cjs` and `provider-order.test.cjs`.
-- What can be added is under the Providers page's own list too (`#pvBelow`, `drawBelow` in [`addcatalog.js`](../../internal/gui/assets/addcatalog.js); the owner: Partners were seen only behind Add provider), as well as in the add sheet: the same sections and tiles, drawn by one `drawCatalog`, which app.js imports with the editor's scripts (`advMod`) and waits for before the page first draws, so it never comes in late. It has no search of its own: the page's narrows it with the list, and it goes when nothing in it matches. It isn't there while the sheet has the page, while selecting, with no provider added, or when `providers.json` can't be read. An editor opened from one of its tiles gives the focus back to that tile. A partner there counts as shown when its tile is scrolled to, once a visit, not when it is drawn, and its light runs once a run of the app. See `add-below.test.cjs`.
+- What can be added is under the Providers page's own list too (`#pvBelow`, `drawBelow` in [`addcatalog.js`](../../internal/gui/assets/addcatalog.js); the owner: Partners were seen only behind Add provider), as well as in the add sheet: the same sections and tiles, drawn by one `drawCatalog`, which app.js imports with the editor's scripts (`advMod`) and waits for before the page first draws, so it never comes in late. It has no search of its own: the page's narrows it with the list, and it goes when nothing in it matches. It isn't there while the sheet has the page, while selecting, with no provider added, or when `providers.json` can't be read. An editor opened from one of its tiles gives the focus back to that tile. A partner there counts as shown when its tile is scrolled to, once a visit, not when it is drawn, and its light runs once a run of the app. A redraw under way (the page's answers coming in, as the sheet opens from Agents) carries the light on from where it was; a search ends it. Add provider glides the page to it (`toCatalog`): one minimum-jerk curve over 360 to 900 ms by the distance, not the app's short-move curves, which leap over a list this long. The target is measured again at every frame, a late frame is a pause, and a wheel, touch, press or scroll key takes over. A second press of the button on the way asks for the scroll again: a click ends the one before it and holds the page, which put the glide back. The button opens the sheet only where the catalog isn't there; a search that finds providers and nothing to add is put away first. The Agents and Routing pages' ways to add a provider still open the sheet. See `add-below.test.cjs` and `add-glide.test.cjs`.
 - Providers are removed several at once from Select, beside the search box (`#pvSelect`, shown with two providers or more; eiyuuzaki2333 on X). Picking (`pvSel` in [`app.js`](../../internal/gui/assets/app.js); `pickedProviderRow`, `pvSelBar` and `removePicked` in [`pvpick.js`](../../internal/gui/assets/pvpick.js), imported when Select is first clicked, so the core carries only the button and two lines in `renderProviders`) puts a box on every row, takes the handle and switch away and opens no editor: a click on a row picks it, Shift picks the rows shown between, and the bar's box picks every row shown (a search narrows it; the closed Turned off fold's rows are not shown). Remove asks once, in the app's own dialog (`confirmAction`), with the count and every name, and posts `POST /api/providers/delete {ids}` (`providerRoutes` in [`providers.go`](../../internal/gui/providers.go)). That runs `provider.Delete` for each id, as the editor's Remove does, inside one `agent.Reseat`, so agents move once, to where they end up. A provider it can't remove comes back in `unremoved` with why, stays picked and is named in the status; it is refused only when nothing was removed. Done, Escape or a removal that leaves nothing picked ends picking. See `provider-bulk-remove.test.cjs` and `TestProvidersDeleteSeveral`.
 - A provider is removed from the list one at a time too, without opening its editor (@Mon01759765219 on X: an API-key provider, one under Turned off too, was removed only from the editor's bottom-left corner). A row's right-click menu (`pvMenu` in [`pvgroups.js`](../../internal/gui/assets/pvgroups.js)) ends in Remove, on a provider that is on and on one switched off (where Move to group was all it had). It is the editor's own: `providerAction("delete")`, behind `confirmRemoval`'s question and `leaveDraft` for an editor with unsaved changes. The rows look as they did. One a setting is on a model of stays, and the status says which setting ([routing](gateway-routing.md)). `provider-remove-menu.test.cjs`.
 - Adding a provider highlights the newly added row(s) on the Providers page once the editor or import dialog closes (`pvIds`/`pvMarkAdded` in [`app.js`](../../internal/gui/assets/app.js), loading [`pvadded.js`](../../internal/gui/assets/pvadded.js) on demand): it clears an active search filter only when that filter hides the new row, unfolds a folded group (`pvUnfoldGroup` in [`pvgroups.js`](../../internal/gui/assets/pvgroups.js)) or the Turned off fold if the row landed there, glides the view when the row is out of sight (without scrolling when already visible), and flashes a rounded `--accent` inset outline (`.row.provider.pv-added::before`, `pv-added-ring`) that survives mid-flight `renderProviders` redraws via `--pv-added-delay` and stays a calm static outline under reduced motion (system or Settings). Editing or renaming an existing provider does not flash. `provider-added-flash.test.cjs`.
@@ -2402,9 +2411,10 @@ when no group is open and the search isn't focused
 The mouse's side buttons go Back and Forward through the window's sub-pages
 as a browser's do (xMopf7RF on X: Usage › Requests › a request, whose
 `‹ Requests` the Back button didn't take), and so do ⌘[ / ⌘] on the Mac and
-Alt+← / Alt+→ elsewhere, outside a text field. The app keeps no history
-(`show` only replaces the URL), so one handler, `backforward.js` (imported
-by app.js in the window, not the panel or a browser page), takes Back as
+Alt+← / Alt+→ elsewhere, outside a text field. The app's windows keep no
+history (`show` only replaces the URL), so one handler, `backforward.js`
+(imported by app.js in the window, not the panel; a browser's own Back is
+webback.js's, below), takes Back as
 the back control in sight: an element marked `data-back`, a page's own
 before the header's `#navBack` (a request's `.led-req-back`, a redaction's
 detail, Routing's `.rt-gback` and a shared group's). It runs the control's
@@ -2426,6 +2436,28 @@ connects to the web view's `button-press-event`, which runs before
 WebKit's, and sets `window.magpieSide` to which button it was for the
 auxclick that follows. The GTK 4 build and native WebView2 weren't tried.
 See `back-forward.test.cjs`.
+
+In magpie web the browser's own Back (Android's button and gesture, iOS's
+swipe, a browser's arrow) is [`webback.js`](../../internal/gui/assets/webback.js),
+which backforward.js imports in a browser only (jimlee0824v2 on X: Back
+closed the installed web app at once, whatever was open). One Back is one
+step: it closes the top of what is open, else goes to the page before, and
+on the first page leaves. What is open is read from the page (`layers`): a
+menu, `dialog`, `#modal`, then a page's own `data-back` control or the
+button that ends a routing group's editor, Import, Smart create or picking
+several (`SHUT`). Each closes by its own way out (Escape, a dialog's
+`cancel`, the button), so unsaved changes ask as they do there. A part that
+opens in the page itself and has none of these marks its way out
+`data-back`, or Back passes it by. The browser only tells the page where
+it landed, so while there are steps the page keeps entries of its own under
+Back, one a step and two over, and goes back to the first one (`move`) once
+nothing is left, so that the next Back leaves. They are pushed when
+something opens, on the reader's touch: Chrome, Safari and Firefox pass
+over entries added without one, which is also why a Back counts as one step
+however far it went. The state of each entry is `{mp, pages}`: how far it
+is from the first, and the pages before this one, so a reload keeps them.
+Forward opens nothing and comes back to where it was. A page keeps its own
+scroll (`scrollRestoration` is manual). See `web-back.test.cjs`.
 The page's New group goes through `newGroup`, which asks before replacing a
 dirty group draft; Cancel retains the draft and Discard opens the new editor.
 `newGroupWith` applies the same guard when creating a group from a model and

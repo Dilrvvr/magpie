@@ -952,7 +952,9 @@ address, and that the page isn't magpie's, so what it says is the user's to
 check; only its Open posts /api/open, and Cancel or Escape opens nothing.
 A look-alike IDN host is named as its punycode; an address with a user
 name (vendor@elsewhere) or a javascript: one opens no dialog and nothing,
-and a plugin naming none shows no link.
+and a plugin naming none shows no link. magpie's own /go link, which opens
+unasked, and the addresses that only look like one are in
+`partners.test.cjs`.
 English and Chinese, 900 and 440 wide, Chromium and WebKit, with the API
 faked.
 
@@ -1881,6 +1883,18 @@ with no provider added. Every language, at 1280px, 900px and 420px, in
 Chromium and WebKit; `MAGPIE_ASSETS` selects older assets to see it fail,
 `BROWSER` narrows a run.
 
+`add-glide.test.cjs` presses Add provider and follows the page down to that
+catalog, frame by frame, on a clock of its own, so a busy machine changes
+nothing: no sheet, never back, no leap, soft at both ends, under a second,
+and at rest with the catalog's head under the page's held one or at the
+page's end. A late frame is a pause; a wheel, a press or a scroll key takes
+over; a second press of the button leaves the way, frame by frame, as a
+single one's; a row that grows on the way is glided over; the partners' light waits for the landing; the next Tab is the
+catalog's; reduced motion goes there at once; a search with nothing to add
+is put away, or carried to the sheet when it finds no provider either.
+Every language, at 1280px, 900px and 420px, in both engines. A test about
+the add sheet opens it with `openAdd` (`reader.cjs`).
+
 `own-signin-remove.test.cjs` opens the Kiro subscription's accounts with
 kiro-cli's own sign-in behind one of magpie's, then alone and first: its
 Remove is there both times, its title saying magpie only hides it and it
@@ -1978,7 +1992,7 @@ drawn with no page error. It cannot run an old engine, so syntax is judged
 by the parse, not by running it.
 
 `add-button.test.cjs` keeps the Providers page's "Add provider" filled in the
-theme accent at the top-right of `#pvHead`; clicking it swaps the page in
+theme accent at the top-right of `#pvHead`; the add sheet swaps the page in
 place (`.pv-adding`) to `#addSheet` with a "Back to added" button (`#pvBack`)
 at the leading edge so only one search box is ever on screen; a 0-match list
 search carries into the catalog search; opening and closing an editor keeps
@@ -1994,6 +2008,17 @@ or the provider whose editor is open, and its "Providers" closes it; the
 editor's head leads "‹ Providers" back to the list, or "‹ Add a provider"
 back to the sheet it was picked in; Back (Command-[ or Alt+←) closes the
 sheet; in both engines, every language, wide and narrow.
+
+`web-back.test.cjs` is a browser's own Back in magpie web (jimlee0824v2 on
+X: on Android it closed the installed web app at once): it closes a menu, a
+session's conversation, a request's page, the provider editor, a routing
+group's editor, Import and picking several before it goes to the page
+before, and only on the first page leaves; unsaved changes ask as on Escape,
+and Back on the question keeps them; Forward opens nothing; a reload keeps
+the page and the way back; `?view=…&tab=…` and a `#place` open as before; a
+list's scroll is where it was; a browser that passes over several entries at
+once still goes one step; and the app's own window adds no history and
+doesn't load webback.js; on a phone and at 1180px, both engines.
 
 `usage-ledger.test.cjs` opens the Usage page's Requests, a row per request
 from a faked `/api/usage/requests`: the columns, the model asked for, the

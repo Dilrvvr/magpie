@@ -195,6 +195,18 @@ func (s *Server) mcpProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "magpie lends its MCP sign-ins to agents, not to web pages", http.StatusForbidden)
 		return
 	}
+	// Streamable HTTP's messages are POSTed, and a POST's body is what the
+	// checks below read: a tools/call as another method's body went to the
+	// server unread.
+	switch r.Method {
+	case http.MethodPost:
+	case http.MethodGet, http.MethodHead, http.MethodDelete:
+		r.Body, r.ContentLength = http.NoBody, 0
+	default:
+		w.Header().Set("Allow", "GET, HEAD, POST, DELETE")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	// a gateway key held to some MCP servers or tools (access.Key.MCP)
 	w, r, done, held := mcpKeyGuard(w, r, name)
 	if !held {
@@ -236,8 +248,7 @@ func (s *Server) mcpProxy(w http.ResponseWriter, r *http.Request) {
 	// The caller's query stays here. No agent is given one (library's
 	// through), the server's own address goes as the Library has it, and a
 	// caller's went in place of it: ?read_only=false over the user's
-	// ?read_only=true, with the user's sign-in, and a gateway key sent as
-	// ?key= went to the server.
+	// ?read_only=true, with the user's sign-in.
 	headers, err := mcpHeaders(r, rule)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -297,12 +308,7 @@ func (s *Server) mcpProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the MCP server "+name+" redirects to "+to+", where magpie doesn't send its sign-in: if the server has moved there, set that address in magpie's Library and sign in again", http.StatusBadGateway)
 		return
 	}
-	for k, v := range resp.Header {
-		if mcpHop[http.CanonicalHeaderKey(k)] || strings.EqualFold(k, "WWW-Authenticate") {
-			continue
-		}
-		w.Header()[k] = v
-	}
+	passHead(w, resp.Header, func(k string) bool { return mcpHop[k] || k == "Www-Authenticate" })
 	w.WriteHeader(resp.StatusCode)
 	flusher, _ := w.(http.Flusher)
 	// an event stream's headers go at once: a GET's stream may send nothing

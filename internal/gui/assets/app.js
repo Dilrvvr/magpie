@@ -15880,6 +15880,7 @@ function renderQuotas(lazy) {
   // the cards a provider's spend (spendCards, page.js) too
   const cards = withSpendCards(quotas);
   $("#quotaHead").hidden = !!cards && !cards.length;
+  $("#usageYear")?.classList.toggle("with-quotas", !!cards?.length);
   const pick = $("#quotaMode");
   pick.hidden = !quotas?.some((q) => !q.error && q.windows?.length);
   if (!pick.hidden) {
@@ -17074,11 +17075,16 @@ function loadPanelUse(quiet = false) {
   panelUseFlight = flight;
   return flight;
 }
-// the tab is shown: what it has is drawn, and read again if it is old
+// the tab is shown: what it has is drawn, and read again if it is old, but
+// not while a read is out. That one is what it will draw: a total clicked in
+// the menu bar (panelUseFocus) reads at its period before this runs, a
+// microtask later, and a read asked for meanwhile is kept and went again for
+// the same once the first was in (#4717). Whatever changes what is read (a
+// period, a provider, a day) asks for its own read.
 function panelUseShown() {
   if (mode !== "panel" || panelTab !== "stats") return;
   renderPanelUse();
-  if (!panelUse || performance.now() - panelUseAt > 5e3) loadPanelUse().catch(() => {});
+  if (!panelUseFlight && (!panelUse || performance.now() - panelUseAt > 5e3)) loadPanelUse().catch(() => {});
 }
 if (mode === "panel") {
   // requests come while it is looked at
@@ -17139,7 +17145,7 @@ function renderPanelUse() {
   const none = l && !l.total && !l.day;
   // why calls may be missing, in plugins/usage/page.js's words once it has run
   const unread = l?.unread && (self.logUnread?.(l.unread) || "—");
-  const out = [bar, el("p", "usage-note", (unread && !none ? unread + " " : "") + t("Calls through magpie or not; local rejections excluded from totals."))];
+  const out = [self.panelYearCard?.() || "", bar, el("p", "usage-note", (unread && !none ? unread + " " : "") + t("Calls through magpie or not; local rejections excluded from totals."))];
   if (!l) {
     out.push(el("span", "skeleton pu-sk"), el("span", "skeleton pu-sk"));
   } else if (none) {
@@ -19484,7 +19490,7 @@ function renderProvPrefLinks() {
 }
 function provLinksDraw() {
   provLinksDrawn = true;
-  import("./provlinks.js").then(() => { window.provPrefLinksDraw(); if (setQuery) findSettings(); }, () => { provLinksDrawn = false; });
+  return import("./provlinks.js").then(() => { window.provPrefLinksDraw(); if (setQuery) findSettings(); }, () => { provLinksDrawn = false; });
 }
 
 // A tab list's keys: the arrows, Home and End move along its shown tabs,
@@ -19580,19 +19586,13 @@ function findSettings() {
 function searchSettings(q) {
   setQuery = q.trim().toLowerCase();
   if (setQuery) return findSettings();
-  const v = $("#view-settings");
-  v.classList.remove("set-searching");
-  for (const n of v.querySelectorAll(".set-miss")) n.classList.remove("set-miss");
-  window.setFolds?.(v, 1);
-  $("#setNone").hidden = true;
-  window.setFeatsFind?.([]);
-  window.findElse?.([]);
+  window.setFindEnd?.(); // before finder.js is in, nothing is marked
   setSetTab(setTab);
 }
 {
   const q = $("#setQ");
   q.oninput = () => searchSettings(q.value);
-  q.onfocus = () => import("./finder.js").catch(() => {});
+  q.onfocus = () => import("./finder.js").then(() => setFindWarm(), () => {});
   q.onkeydown = (e) => {
     if (e.key === "Escape" && q.value) {
       e.preventDefault();
@@ -19602,10 +19602,14 @@ function searchSettings(q) {
     }
   };
   let again = 0;
-  new MutationObserver(() => {
+  const redrawn = new MutationObserver(() => {
     if (!setQuery || again) return;
     again = requestAnimationFrame(() => { again = 0; if (setQuery) findSettings(); });
-  }).observe($("#view-settings"), { childList: true, subtree: true });
+  });
+  redrawn.observe($("#view-settings"), { childList: true, subtree: true });
+  // a search has read all that changed before it, and what it draws itself
+  // is no news: neither is a reason to search again
+  window.setFindDrew = () => { redrawn.takeRecords(); cancelAnimationFrame(again); again = 0; };
 }
 
 // Settings' Download source (#893): a GitHub mirror before github.com, as
@@ -21403,9 +21407,10 @@ function prefsKeep(s) {
 let prefsBase = {}, prefsQueue = Promise.resolve(), prefsQueued = 0, prefsDraw = false;
 function savePrefs(body, sure = {}) {
   const change = { ...Object.fromEntries(Object.entries(body).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(prefsBase[k]))), ...sure };
-  // the rows' keep is prefsBase itself: the next choice is made on this one,
-  // so a switch set back before its save has answered is sent too
-  Object.assign(prefsBase, change);
+  // Drawn rows share prefsBase, so they see the pending choice and
+  // can switch it back. Before that first draw, two choices both start
+  // from the last read. Moving their base would undo the first one.
+  if (rowsOf) Object.assign(prefsBase, change);
   if (Object.keys(change) + "" !== "theme") prefsDraw = true;
   prefsQueued++;
   // a save waiting its turn counts as under way

@@ -4801,6 +4801,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			fastPick(cands, pl, p.ID, model, tier == "ultrafast")
 		}
 	}
+	if desktopCheck && moved != nil {
+		cands, pl = s.checkGoesOn(call.Model, from, len(body), cands, pl)
+	}
 	cands, pl = candsWithout(cands, pl, func(c *candidate) bool { return heldOnly(r, c.p, c.model) })
 	if selves := callerOf(r).selves; len(selves) > 0 {
 		// passed on from another magpie: never back to one it came
@@ -8488,7 +8491,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			break
 		}
 		if !last && hw.failed() {
-			other, spent = keepFailure(other, spent, hw, Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType})
+			if !samePlanTurned(&c, hw) {
+				other, spent = keepFailure(other, spent, hw, Try{Status: call.Status, Error: call.Error, errType: call.Usage.ErrType})
+			}
 			var rest Rest
 			if hw.modelState || hw.listedOnly() {
 				// WorkBuddy's 400 11133, its code gone from the body
@@ -8783,12 +8788,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			s.trace.update(tr, func(t *Route) { t.Fail = toldFail(resort) })
 			failTo(w, kept, from, call.Status, call.Error)
 			break
-		} else if told, back := toldForUnsigned(unsigned, other, spent, pl.left, call.Model, withKey(r.Context())); told != nil {
+		} else if told, back := toldForUnsigned(unsigned || samePlanTurned(&c, hw), other, spent, pl.left, call.Model, withKey(r.Context())); told != nil {
 			// the last one left is signed out, or its key refused: an
 			// agent reads a 401 as its own sign-in's and stops, though the
 			// ones before it were only out of an allowance or down for a
 			// moment (cxzlw on Discord: a DeepSeek group whose spent
-			// member had dsh told Trae Global's sign-in had expired)
+			// member had dsh told Trae Global's sign-in had expired). Or it
+			// turned down a model its own list lacks (samePlanAside)
 			try.Fail, try.Earlier = failureOf(&c, hw.code(), hw.errBody()), true
 			s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 			call.Status, call.Error, call.Usage.ErrType = told.Status, told.Error, told.errType
@@ -16796,7 +16802,7 @@ func writeErrorSaid(w http.ResponseWriter, proto provider.Protocol, status int, 
 		}
 	}
 	if h, held := w.(*holdWriter); status == http.StatusRequestEntityTooLarge && (!held || !h.hold) {
-		if !strings.Contains(msg, requestBytesHint) {
+		if !strings.Contains(msg, requestBytesHint) && !strings.Contains(msg, valuesHint) {
 			msg += " — " + requestBytesHint
 		}
 	}

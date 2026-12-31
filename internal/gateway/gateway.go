@@ -1038,6 +1038,10 @@ func (s *Server) record(c Call) {
 	s.calls++
 	c.ID = s.calls
 	s.recent = keepRecent(s.recent, c)
+	if hide {
+		// app.log is on the disk (kept_words.go)
+		c.Error = wordsUnkept(c.Error)
+	}
 	if s.debug {
 		log.Printf("%s %s → %s (%s→%s) %d %dms %s", c.Model, c.Provider, c.Provider, c.From, c.To, c.Status, c.Millis, c.Error)
 	} else if line, ok := failedCallLine(c, time.Now()); ok {
@@ -7838,7 +7842,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		} else if hw.failed() && hw.refused {
 			refusals++
 			// the conversation's later requests go to others first
-			noteConvRefused(refusedKey(), &c, safeguardsAUPRefusal(hw.failMsg))
+			noteConvRefused(refusedKey(), &c, hw.failMsg)
 			// the member's filter refused beside its thinking: its
 			// reasoning is held again (holdsThinking, #4512)
 			s.thoughtRefused(&c)
@@ -7847,20 +7851,27 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// refusal be: nobody else is, and the agent has it now
 				cands = cands[:i+1]
 				last = true
-			} else if safeguardsAUPRefusal(hw.failMsg) {
+			} else if aup := safeguardsAUPRefusal(hw.failMsg); aup || googleInputRefused(hw.failMsg) {
 				// Anthropic's safeguards/AUP refusal is about the conversation's
 				// content: asking other Claude accounts or Claude channels
 				// (local subscription, remote magpie, Devin, Kiro, Anthropic API)
 				// spreads AUP flags across clean accounts (#10216, oranguice).
 				// Skip every remaining Anthropic/Claude candidate; non-Claude
 				// vendors in the group may still answer under RefusalRetries.
+				// Google refusing what the request holds is the same for its
+				// Gemini models: every one of them refuses it (#12080)
 				wires := wiresOf(r.Context())
+				others := func(left []candidate) []candidate {
+					if aup {
+						return otherThanAnthropic(left, &c, wires)
+					}
+					return otherThanGemini(left, wires)
+				}
 				if last && len(strictLeft) > 0 && hw.mayAskAgain() {
-					left := otherThanAnthropic(strictLeft, &c, wires)
-					cands, strictLeft = append(slices.Clip(cands), left...), nil
+					cands, strictLeft = append(slices.Clip(cands), others(strictLeft)...), nil
 				} else {
-					cands = append(cands[:i+1:i+1], otherThanAnthropic(cands[i+1:], &c, wires)...)
-					strictLeft = otherThanAnthropic(strictLeft, &c, wires)
+					cands = append(cands[:i+1:i+1], others(cands[i+1:])...)
+					strictLeft = others(strictLeft)
 				}
 				last = i == len(cands)-1
 			} else if last && len(strictLeft) > 0 && hw.mayAskAgain() {
@@ -8672,6 +8683,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 				skipped = append(skipped, c.label()+": "+call.Error)
 				rounds, busyNow = rounds+1, carriedOver(busyNow, next)
+				// A keepalive in the pause has no final member to name. Tell
+				// another magpie this request is already being retried here.
+				kept.retryingThere = magpieAsks(r) && hw.header.Get(providerHeader) != ""
+				kept.pauseRoute = hw.header.Get(routeHeader)
 				if pauseAlive(r.Context(), w, kept, streams, start, wait, readdressedOf(next)) {
 					cands = append(cands[:i+1:i+1], next...)
 					continue
@@ -12453,6 +12468,9 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	}
 	if sse {
 		sniff.drain()
+		if sniff.failedEvent != "" {
+			noteRemoteStreamError(client, p, res.Header, sniff.failedEvent)
+		}
 	} else {
 		sniff.settleWhole()
 	}

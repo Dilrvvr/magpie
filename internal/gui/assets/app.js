@@ -7539,6 +7539,13 @@ function keyEye(key, read, typed) {
   eye.onclick = () => import("./keyeye.js").then(() => keyEyeClick(key, eye, read, typed), statusErr);
   return eye;
 }
+// noFill: a password manager leaves a field alone. Browsers fill and save an
+// "off" password as a sign-in, its user name in the nearest text box (#2844);
+// a one-time code is no password to them.
+function noFill(i) {
+  i.autocomplete = i.type === "password" ? "one-time-code" : "off";
+  Object.assign(i.dataset, { "1pIgnore": "", bwignore: "", lpignore: "true" });
+}
 function input(value, placeholder, type = "text") {
   const said = tSaid, i = el("input");
   i.type = type;
@@ -7546,7 +7553,7 @@ function input(value, placeholder, type = "text") {
   i.placeholder = placeholder || "";
   if (said === placeholder) tSaid = said, tookSaid(i, said);
   i.spellcheck = false;
-  i.autocomplete = "off";
+  noFill(i);
   i.onkeydown = (e) => {
     e.stopPropagation();
     if (e.key === "Escape") {
@@ -11352,7 +11359,11 @@ const queuedSaid = (x) => t("Queued at its vendor, not answered: {queue}", { que
 // (no status), such as an account set not to serve the model, in the
 // window's language (xybioinfo on X)
 const testSaid = (x) => { const e = x.error || "", w = t(e); return x.status ? `${x.status} · ${tHint(e)}` : w !== e ? w : tHint(e); };
+// A preview fetched before Save belongs only to this editor draft.
+const previewLists = new WeakMap();
 function renderModels(p) {
+  const preview = p.listOff && !draft.listOff && previewLists.get(draft);
+  if (preview) p = { ...p, models: preview };
   // a chip's dot: how its model answered, when it has been asked
   const tested = (c, id) => {
     const got = modelTests[p.id];
@@ -11439,7 +11450,9 @@ function renderModels(p) {
       tag.title = t("Asked on {api} alone; right-click to change", { api: apiLabel(now) });
       c.append(tag);
     }
-    if (p.marksKinds && !decidesModel(p, id)) kindTag(c, modelKindNow(p, id));
+    // a decision model says so, in a list of others (FremontDango, Discord)
+    if (!decidesModel(p, id)) p.marksKinds && kindTag(c, modelKindNow(p, id));
+    else if (!now && !decideOnly(p)) kindTag(c, "decide");
     // its own proxy, once modelorder.js is in (it is, as an editor opens)
     window.modelProxyTag?.(c, p, id);
   };
@@ -12232,7 +12245,7 @@ function renderModels(p) {
     const [ltk, lcb] = tick(t("Fetch the model list"), !draft.listOff);
     ltk.classList.add("list-on");
     const showFetch = () => { refresh.hidden = !!draft.listOff; if (forget) forget.hidden = !!draft.listOff; };
-    lcb.onchange = () => { draft.listOff = !lcb.checked; showFetch(); };
+    lcb.onchange = () => { draft.listOff = !lcb.checked; showFetch(); if (previewLists.has(draft)) renderProviders(); };
     showFetch();
     box.append(ltk);
   }
@@ -12264,14 +12277,15 @@ function retrievalRows(p, inline, at = el("span")) {
 // too (Hank on Discord: a speech model added by hand had only image and
 // video to pick); kindAct, the menu, is modelorder.js's
 const KIND_NAMES = { "": "Auto", image: "Image model", video: "Video model", speech: "Speech model", transcription: "Transcription model" };
-const KIND_TAGS = { image: "image", video: "video", speech: "speech", transcription: "transcription" };
+const KIND_TAGS = { image: "image", video: "video", speech: "speech", transcription: "transcription", decide: "decision" };
 const savedModelKind = (p, id) => p.models.find((m) => m.id === id)?.kind ?? p.mediaKinds?.[id] ?? "";
 const modelKindNow = (p, id) => draft.modelPrefs?.[id]?.kind ?? savedModelKind(p, id);
 
-// kindTag: chip c's tag of what the user said it makes, or none
+// kindTag: chip c's tag of what the user said it makes, or that it decides
+// ("decide"), or none
 function kindTag(c, kind) {
   c.querySelector(".mkind-tag")?.remove();
-  if (kind) c.append(Object.assign(el("span", "badge mkind-tag", t(KIND_TAGS[kind] || "image")), { title: t("{kind}, as you said; right-click to change", { kind: t(KIND_NAMES[kind]) }) }));
+  if (kind) c.append(Object.assign(el("span", "badge mkind-tag", t(KIND_TAGS[kind] || "image")), { title: KIND_NAMES[kind] ? t("{kind}, as you said; right-click to change", { kind: t(KIND_NAMES[kind]) }) : t("Decision model: routing groups ask it, agents never see it") }));
 }
 
 // renderRouting: spread over keys or accounts and stickiness, staged in
@@ -12907,7 +12921,6 @@ function renderPluginAsk(sub) {
   // are typed unseen
   const inp = input(flow.value || "", key ? (way.placeholder || "") : (q.placeholder || ""), key || q.type === "password" ? "password" : "text");
   inp.setAttribute("aria-label", label);
-  inp.autocomplete = "off";
   inp.disabled = !!flow.busy;
   const go = el("button", "text primary", t(key ? "Sign in" : "Next"));
   go.type = "submit";
@@ -13135,7 +13148,6 @@ function renderSigning(sub) {
     const form = el("form", "callback-form");
     const url = input(flow.callbackURL || "", what, flow.pasteKey ? "password" : "text");
     url.setAttribute("aria-label", what);
-    url.autocomplete = "off";
     const busy = !!flow.callbackSubmitted || !!flow.callbackSubmitting;
     url.disabled = busy;
     const submit = el("button", "text primary", t("Finish sign-in"));

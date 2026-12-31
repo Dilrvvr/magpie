@@ -4,7 +4,6 @@ package gui
 
 import (
 	"cmp"
-	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -309,7 +308,7 @@ func (h *host) makePanelAhead(after time.Duration) {
 			return
 		}
 		application.InvokeSync(func() {
-			if h.panel == nil && !h.makingPanel {
+			if h.panel == nil && !h.makingPanel && h.browserDown == nil {
 				h.panelWin()
 			}
 		})
@@ -322,6 +321,9 @@ func (h *host) makePanelAhead(after time.Duration) {
 func (h *host) panelWin() (w *application.WebviewWindow, again bool) {
 	if h.panel == nil {
 		if h.makingPanel {
+			return nil, false
+		}
+		if h.browserDown != nil {
 			return nil, false
 		}
 		h.makingPanel = true
@@ -353,6 +355,9 @@ func (h *host) mainShown() bool { return h.main != nil && windowUp(h.main) }
 func (h *host) mainAsLeft() (open, minimised bool) {
 	application.InvokeSync(func() {
 		if h.main == nil {
+			// let go to be made again (remakeWindows)
+			minimised = h.mainHeld.making && h.mainHeld.minimised
+			open = h.mainHeld.making && !minimised
 			return
 		}
 		open = windowOpen(h.main)
@@ -372,11 +377,17 @@ func (h *host) mainFullscreen() bool {
 func (h *host) openMain(url string) {
 	h.mainOpens++
 	h.closing.Store(false) // opened again while leaving full screen: it stays
-	hideWebview(h.panel)
 	// the window a restart by itself brings back: up, not in front
 	quiet := quietShow.Swap(false)
 	// and minimised, on the taskbar, if it was (#3495)
 	minimised := quietMinimised.Swap(false) && quiet
+	if h.browserDown != nil {
+		h.panelHeld = false
+		h.mainHeld.hold(url, quiet, minimised)
+		h.askWindow()
+		return
+	}
+	hideWebview(h.panel)
 	h.dockFront(settings.Load(), true, !quiet)
 	if h.main == nil {
 		if !h.mainMake.begin(url, quiet, minimised) {
@@ -594,28 +605,6 @@ func (h *host) keepAt(w *application.WebviewWindow) {
 		}
 	}
 }
-
-// keepWindow saves the settings as edit leaves them, when it says it
-// changed them, over what the file holds at this moment (settings.Edit).
-// The window's size and place are kept half a second after it is shown, or
-// moved, with nobody's press behind it: saved over a Settings read before,
-// up to a second old while a page is answered (filememo.Hold), they put
-// back a setting changed elsewhere meanwhile, the theme among them.
-func keepWindow(edit func(*settings.Settings) bool) error {
-	err := settings.Edit(func(s *settings.Settings) error {
-		if !edit(s) {
-			return errKept
-		}
-		return nil
-	})
-	if errors.Is(err, errKept) {
-		return nil
-	}
-	return err
-}
-
-// errKept keeps keepWindow from writing what is kept already.
-var errKept = errors.New("kept already")
 
 // mainRoom is the work area of the screen the main window is on, in the
 // units of its Size, 0s when unknown: DIPs on Windows, points on the Mac,

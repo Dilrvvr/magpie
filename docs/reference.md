@@ -1537,7 +1537,7 @@ as their system prompt) and its skills from a script, with no Git sync
 | Route | What it does |
 | --- | --- |
 | `GET library/instructions` | the instructions, as the Library page shows them; a set kept in a file of yours by its name, with `managed` |
-| `POST library/instructions/save` | the page's own save (`shared`, `agents`, `extra`, `texts`, `create`, `rename`, `remove`, `activate`, `setsOn`, `setAgents`, `join`, and the sub-rules' `subTexts`, `subAdd`, …) |
+| `POST library/instructions/save` | the page's own save (`shared`, `agents`, `extra`, `texts`, `take` and `rewrite` (agents' ids: their files' edits into the library, or the library's text over them), `create`, `rename`, `remove`, `activate`, `setsOn`, `setAgents`, `join`, and the sub-rules' `subTexts`, `subAdd`, …) |
 | `GET library/skills` | `skills`, and `autoUpdateSkills` (Update by themselves) |
 | `POST library/skills/{action}` | `install` (`source`), `update` (`name`), `update-all`, `remove` (`name`), `auto-update` (`on`) |
 
@@ -2943,8 +2943,8 @@ each of these groups ordered by the share used.
   Tool calls within a turn, and a conversation kept where it is by Stays:
   Session or Strict, aren't counted in the five. One
   resting after a failure goes behind the others, as in any routing.
-  Replies that aren't streamed tell no speed, and a restart starts the
-  measuring over. Images, videos, speech, transcriptions, embeddings and
+  Replies that aren't streamed tell no speed. What was measured outlasts a
+  restart. Images, videos, speech, transcriptions, embeddings and
   rerank tell none either: for them Speed first keeps the list order, and
   no request is spent on measuring. A decision (System One) goes by the
   speed the model's chats told, with none spent on measuring too. The
@@ -3012,8 +3012,20 @@ each of these groups ordered by the share used.
   and the turn goes to the member that fits it best by speed, health,
   quota pace and what the vendor has cached of the conversation, at a
   reasoning effort picked for it. magpie sorts the members into three
-  tiers, Frontier, Workhorse and Fast, from what the model list says of
-  them: their prices, reasoning and size, never a fixed list of models.
+  tiers, Frontier, Workhorse and Fast, by how capable each one is: its
+  score on Arena's public leaderboards, fetched once a day, with code and
+  questions scored apart. A model with no score yet is placed by its
+  price, reasoning, size and age. What a model costs counts separately: a
+  turn a cheaper member is good enough for goes to the cheaper one.
+  magpie then corrects those scores with your own turns: a model whose
+  answers you call wrong, or that loops or is stopped, loses ground for
+  that kind of task, and one whose turns go well gains a little. It wears
+  off over some weeks, and removing `dynamic-learned.json` starts it over.
+  Speed is measured on your own answers too. A model as good as the one
+  picked whose speed isn't known gets one turn in five to be timed, and from
+  then on is weighed by how fast it was. Only the start of a turn that is
+  streamed, isn't a retry and has no cache to lose is used for it, and the
+  Routing page says so on that turn.
   The group needs a classifier; picking Dynamic in the editor picks a
   small one, which you can change. If the classifier fails or is slow,
   magpie judges the turn itself and the turn goes on. The agent's tool
@@ -3046,7 +3058,9 @@ each of these groups ordered by the share used.
   `routing=dynamic` defaults to `*` (every chat model), and
   `magpie group template dynamic` creates a ready-made pool. The Routing page
   says how the classifier rated the turn and which tier it went to, and lists
-  the top candidates.
+  the top candidates. The button at the group's name there opens **Model
+  flow**: a task or a whole session as a timeline, a lane for each model,
+  with where it changed and why.
 
   **Dynamic routing configuration examples:**
 
@@ -6330,6 +6344,11 @@ The gateway and usage:
 - `turn-rules.json` — what a smart group's rules decided for each
   conversation (its rule, reasoning and who answered it), so a turn after a
   restart keeps the member and reasoning its cache is under
+- `dynamic-learned.json` — how your turns went with each model on each kind
+  of task, for Dynamic routing: numbers and model names, nothing of what was
+  said, sent nowhere
+- `speeds.json` — how fast each model at each account answered lately, for
+  Dynamic and Speed first: account ids, model names and numbers, sent nowhere
 - `vision-cache.jsonl` — successful inline-image descriptions reused after a
   restart (0600); `vision-cache.jsonl.lock` serializes writers during handover
 - `served.json` — when each account and key last answered

@@ -968,6 +968,13 @@ why one didn't load, updates one and removes one. The add sheet's
 "look for a plugin" link lead there. English and Chinese, Chromium and WebKit,
 with the API faked.
 
+`plugin-search-row.test.cjs` checks the Installed row of a plugin that gives
+a web search API: with no provider beside it, it wears the Tools chip and
+says nothing of signing in, and the strip of kinds counts it as Tools; one
+that signs in to a provider too keeps its Provider chip and says to what, and
+one that gives nothing says so as before. 1100px and 420px, every language,
+Chromium and WebKit, with the API faked.
+
 `plugin-page-remove.test.cjs` checks a plugin's page tab in the sidebar:
 a right-click opens the row menu with "View in Plugins" and then "Remove
 <plugin>…" (a built-in page's tab keeps the browser's own right-click).
@@ -978,6 +985,14 @@ Plugins row's dialog and words, a subscription the plugin serves named in
 it; Cancel and Escape remove nothing, Remove calls plugins/remove with that
 plugin's spec and its tab goes. 1200px and the narrow sidebar (800px),
 every language, Chromium and WebKit, with the API faked.
+
+`plugin-remove-settings.test.cjs` checks the tick box Remove's dialog has for
+a plugin with options, from its row and from its page's tab: it says they are
+kept otherwise, is off each time the dialog opens, and is a stop of Tab's both
+ways round. Ticked, plugins/remove is sent `all: true` with the spec; not
+ticked, or for a plugin with no options (no box), the spec alone; cancelled,
+nothing. 1200px and 420px, every language, Chromium and WebKit, with the API
+faked.
 
 `plugin-npm-unknown.test.cjs` checks that a suggested plugin npm said
 nothing of (npm or the dist branch not read in time) offers Install, not
@@ -1153,6 +1168,13 @@ folds it, the head keeps how many computers; the 30s repaint with a new
 computer leaves it folded and the focus on the head, a reload keeps it, a
 click opens it again. zh and en, both engines, 1180 and 390 wide; the
 chevron turns in under 200ms on the strong ease-out curve.
+
+`gateway-draw-once.test.cjs` opens the Gateway page with the settings and the
+models turned off for agents read late, and counts every row put on it: each
+model's once, with its switch as the late answer has it; a switch pressed
+draws itself alone; the page opened again draws no key and no model, and the
+keys only when one was used. Both engines; `MAGPIE_ASSETS` selects older
+assets to see it fail.
 
 `gateway-models-open-steady.test.cjs` opens the Gateway page's folded models,
 with the open list running past the window, in both engines, en and zh, the
@@ -2674,6 +2696,15 @@ modelPrefs, while a model answering on two stays Auto. A chip's right-click
 Test says the API it was asked on ("answered via Responses"). No click moves
 the page, nothing has a left-border accent, and every string has its
 Chinese. The API is faked.
+
+`provider-detect-tab.test.cjs` holds the Base URL's tab to the detection
+taken (the owner: a relay's root typed under OpenAI compatible, where only
+Anthropic answered), in Chromium and WebKit, in every language: "Use these"
+moves the tab, its thumb and the URL to an API that answered, and the Save
+carries it as baseAPI; the tab stays when its own API answered, and when one
+saved model alone is asked on another API; an API not found at …/v1 of the
+root typed loses that root. The click moves nothing on the page. The API is
+faked.
 
 `provider-add-test.test.cjs` tests a provider being added, before its Save
 (star_flow_ai on X: a model could be tested only once the provider was saved

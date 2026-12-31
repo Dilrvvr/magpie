@@ -40,6 +40,13 @@ pages that show it (`warmSteps`, `pageShown`, `TestWarmUpOnlyForPagesShown`).
 It reads the Usage page's calls first and counts the stats after them, so the
 stats it keeps aren't held beside the whole history's calls
 (`TestWarmUpCountsStatsLast`).
+It runs only when the indexes on disk may be far behind: when they were
+written in another format (`warmFormats`: `usage.IndexFormats` and
+`sessions.IndexFormat`, noted in the `warmed` file beside them), or more than
+a day ago. An update that writes them the same way isn't one
+(`TestWarmUpNotForAnUpdate`, `TestIndexFormatsNameEachIndex`,
+`TestIndexFormatNamesEachParse`). A new index with a format of its own is
+added to those names.
 
 WorkBuddy and CodeBuddy Code name their conversation in `X-Conversation-ID`.
 The gateway reads it as a native session header, after the existing native
@@ -823,7 +830,10 @@ records it under (`usage.AgentOf`): `withGatewayTitles` and
 ids the index doesn't name go to `sessions.Titles` as `codex:` keys first,
 so a rollout's own first prompt names it. Nothing is read that the page
 couldn't already show on the Sessions page, and nothing leaves the local
-GUI. Verification: `TestSessionTitlesFallBackToFirstPrompt`,
+GUI. For an Alma `<thread>:subagent:<uuid>` without a title or recorded
+prompt of its own, Routing alone uses the local thread's title, under
+the child's own key (`routingTitles`, #11166). Each keeps its own group.
+Verification: `TestAlmaSubagentSessionTitles`, `TestSessionTitlesFallBackToFirstPrompt`,
 `routing-session-folder.test.cjs`.
 
 A gateway projection can be deleted (lc on Discord). `sessions.DeleteGateway`

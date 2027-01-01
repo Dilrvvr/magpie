@@ -1007,7 +1007,9 @@ model alone; kautism on Discord); a group magpie found (`auto/<model>`,
 one model several providers serve) is the key's when it may use every
 provider's model in it. A key that names accounts and no model may use a
 group of yours made only of those accounts' providers' models, as it may
-every such model. A bare name that is both a group of yours and a model
+every such model. A key that names a group and accounts may use that group on
+those accounts, and none of their providers' other models (falconzyx,
+#12105): list `<provider>/*` too for those. A bare name that is both a group of yours and a model
 the key may use is that model for the key. A key with no models
 listed may use every model.
 
@@ -3209,6 +3211,20 @@ it, bound how many requests wait for each key or account and for how long. A
 request that finds the queue full, or has waited that long, goes to the next
 one too; with none left its agent gets a 429.
 
+**When an account has sent enough requests.** *Requests per minute* and
+*Requests in a window*, in the same fold, count what each key or account
+sends the vendor, retries included. Past the first a request waits for room,
+up to 2 minutes. The second is for minutes to days: with `100` in `5 hours`
+each account sends 100 requests in any 5 hours (up to 10000 in 7 days), and
+the next account, key or member of the routing group takes the one after at
+once, also in a group that waits for a full member. The account has its
+place in the order back once a quarter of its requests are more than 5 hours
+old. With none left the agent gets a 429 that says when to try again.
+Nothing rests for it, and the count lasts over a restart. From the terminal
+it is `magpie provider window <id> 100 5h` (`off` clears it), in the
+management API's `save` `windowRequests` and `windowMinutes`, both or
+neither.
+
 **How often, and at which errors.** Settings › Models › Advanced
 has *Retries*: how many times a failed request is asked again before its
 agent is told (Default is magpie's own, two for a busy moment, three for a
@@ -3357,6 +3373,15 @@ switch` refuses as before, naming what is running, and changes nothing.
 agy started with a Gemini API key or Vertex AI in its environment isn't
 switched. The warm-up sends nothing on these accounts.
 
+Antigravity (agy TUI)'s accounts have the same tick (or `magpie accounts
+switch-only agy-tui on`), and everything here holds for them but one
+thing: each has a home of its own, so magpie goes on serving requests on
+them. A switch copies the account's sign-in to where agy keeps its own.
+It refuses when agy is signed in to an account that isn't in the plugin's
+list, since the switch would lose that sign-in: add the account there
+first. agy has one sign-in, so one of the two plugins switches it:
+ticking it for one unticks it for the other.
+
 These calls go straight to Google, not through magpie, so they are under
 Usage › Requests › Not through magpie, read from agy's and the app's own
 session files with their models and tokens. magpie notes each switch it
@@ -3368,7 +3393,7 @@ Code profile (each on a sign-in of its own) still says Local session.
 
 Switching is by hand unless you turn on *Switch agy's account
 automatically*, shown under the tick once it is on (or `magpie accounts
-auto-switch agy-cli on`). Then, when the account agy is on has used its
+auto-switch agy-cli on`, or `agy-tui`). Then, when the account agy is on has used its
 allowance, the whole account or one of its pools of models (Gemini,
 Claude & GPT), magpie signs agy in to the next account that is on and
 has room there, once agy and the app have quit; till then it waits and
@@ -4351,9 +4376,10 @@ by one, oldest first, `[]` when idle: `id`, `agent`, `model` and
 `provider` (once routed), `session` when the agent sends one, `started`
 and `ms` since, and `phase` only where the gateway knows it: `slot`
 waiting in a key's or account's queue, `rpm` waiting for room in the
-minute, `upstream` out at the vendor (sent, or its reply streaming). No
-prompt, reply or key is in it. The read asks no vendor and isn't counted
-itself, so it can be polled every second. It answers as
+minute or in its window of requests, `upstream` out at the vendor (sent, or
+its reply streaming). No prompt, reply or key is in it. The read asks no
+vendor and isn't counted itself, so it can be polled every second. It
+answers as
 `/v1/magpie/quotas` does: this machine, another only with a gateway key,
 and never a held key.
 
@@ -4474,12 +4500,13 @@ account's Usage card) turns it off for that account: once magpie's latest
 reading of its windows, refreshed about every minute, shows one used up,
 the gateway holds it as used up till the window renews, and requests go to
 the other accounts, groups and fallbacks; with none left, the request gets a
-429 saying why, unless the account spends its resets by itself and its week
-is used up, when a reset is spent first. `magpie quota credits <account>
-last` (or *Only after everything else* under *Use credits*) keeps the
-credits but spends them last: once a window is used up, the account is
-tried after every other account, key and fallback that isn't on its
-credits, so the order goes subscription, then API key, then the credits.
+429 saying why, and that the account still has credits when it does, unless
+the account spends its resets by itself and its week is used up, when a
+reset is spent first. `magpie quota credits <account> last` (or *Only after
+everything else* under *Use credits*) keeps the credits but spends them
+last: once a window is used up, the account is tried after every other
+account, key and fallback that isn't on its credits, so the order goes
+subscription, then API key, then the credits.
 `magpie quota credits <account> first` (or *Before moving to another
 account* under *Use credits*, on the Usage card or under the account's ⋯
 in its provider's editor) spends them before moving on: by default magpie

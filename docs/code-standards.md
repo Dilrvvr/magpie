@@ -134,6 +134,15 @@ listed as not run, never left out.
    5ec2c360e5 went red on ubuntu, that test alone, only after the fix
    had landed. A change that moves, renames or adds a function that
    makes a request runs internal/redirect.
+   Six hours later 7c8219dcd3 (magpie's MCP servers as the small helper
+   program, 2603 lines) ran 21 packages whole on three systems, but not
+   internal/redirect or internal/proc. It moved the relays' client into
+   one function, and TestEveryClientHasARule went red on it; its two
+   syscall.Exec calls turned internal/proc's TestNoExecBypassesExec red.
+   Main was red for 27 minutes, under v0.1.8177 and v0.1.8178, until
+   4640cb04f7 (#12118) and 27ac1146ae (#12119). A change that adds an
+   exec or moves a request runs internal/proc and internal/redirect,
+   whichever packages it names.
    The same day 6bde2175f6 (the session trace, 2474 lines) ran
    internal/gateway's SessionRoute and HistoryRoute tests and said "Not
    run: the whole Go suite". Its reader started a goroutine that
@@ -144,9 +153,21 @@ listed as not run, never left out.
    in internal/gui, another package it touched, was red for 80 minutes,
    until 9f2777f6f9, under nine tags (v0.1.8159 to v0.1.8167). Three
    whole runs of internal/gui for other changes met that red before it
-   was fixed, and none of them filed it. Saying what wasn't run is not a
-   reason to skip it: a change runs each package it touches whole, and
-   a reviewer who reads "Not run" runs those packages before passing it.
+   was fixed, and none of them filed it. A CSS, JS or fixture change
+   runs `go test ./internal/gui` too, because its Go tests read the
+   assets. On 12-06 313cb0281d said "No Go files changed" and ran GUI
+   files only, and on 12-07 3c91ae8a74 ran its new GUI file in both
+   engines; after each, TestWallOverlaysStayOpaque, which reads every
+   stylesheet, was red on ubuntu and macOS CI (fixed in 75e3fe1132 and
+   4c8d27218a). A filter named after the change finds the change's own
+   tests: 1dda50ce2a (12-06) ran -race of "the FirstToken, slow-rest and
+   group-budget tests", and TestGroupSlowMemberAsksTheMemberLeftOut, in
+   the same package, was red on all three CI jobs (#9166). Name the
+   tests that reach what changed (`grep -ln` its callers' names in the
+   package's tests), or run the package whole. Saying what wasn't run
+   is not a reason to skip it: a change runs each package it touches
+   whole, and a reviewer who reads "Not run" runs those packages before
+   passing it.
    A change to Windows behaviour runs, on the Windows box (`win-run`),
    every package that uses what it changed: Windows CI only compiles
    the tests, so a Windows-only red shows nowhere else. On 12-11

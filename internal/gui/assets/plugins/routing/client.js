@@ -1701,6 +1701,8 @@ function routingPage(part) {
     for (const x of r.order.filter((x) => x.sessionsFull)) of(x, x.sessionsFree
       ? t("{who} has no room for another session ({n} at once): a place is free at {time}.", { who: who(x), n: x.sessionsFull, time: freeClock(x.sessionsFree) })
       : t("{who} has no room for another session ({n} at once): each has a request running.", { who: who(x), n: x.sessionsFull }));
+    // sent as many requests as its Requests in a window lets it have
+    for (const x of r.order.filter((x) => x.windowFull)) of(x, t("{who} has been sent its {n} requests in {d}: the others go before it until {time}.", { who: who(x), n: x.windowFull, d: dur(x.windowMinutes * 60e3), time: freeClock(x.windowFree) }));
     for (const x of r.order.slice(1).filter((x) => !x.signedOut)) {
       // behind the first by a group's weights or its order, which take
       // each member whole: not by what x has left (Creat.wu: a group in
@@ -1773,6 +1775,7 @@ function routingPage(part) {
     switch (a.why) {
       case "resting": return t("{who} answered this conversation last, but it is resting, so the conversation moves.", { who: last });
       case "spent": return t("{who} answered this conversation last, but its allowance is all but used up, so the conversation moves.", { who: last });
+      case "window": return t("{who} answered this conversation last, but it has been sent all the requests its window allows, so the conversation moves.", { who: last });
       case "reserve": return t("{who} answered this conversation last, but it is in reserve while those before it in the list can take requests, so the conversation moves back to them.", { who: last });
       case "credits": return t("{who} answered this conversation last, but it is on its credits now, set to spend them only after everything else, so the conversation moves to {first}.", { who: last, first: who(r.order[0]) });
       case "gone": return t("{who} answered this conversation last, but it is no longer one to route to.", { who: last });
@@ -3139,7 +3142,7 @@ function routingPage(part) {
   let flowAsked = 0, sight = null, scrolled = 0;
   // The copies' dashes move 8px each .7s (--rt-dash on flows), and a dot
   // held at an account while it answers fades to .45 and back each 1.2s
-  // (the opacity of the group they are in), both set from a timer 15
+  // (the opacity of the group they are in), both set from a timer 14
   // times a second, not by CSS animations: Chromium draws an animated
   // dash offset, or an SVG dot's opacity under its drop shadow, on the
   // main thread every frame, and each flowing wire spans the stage. With
@@ -3153,8 +3156,12 @@ function routingPage(part) {
   // dot fading in a loop instead (50eec4994, vantiboolean) kept the timer
   // going 15 times a second with "Reduce motion" on: 氘氚 on Discord turned
   // animations off and the Routing page still moved and kept the CPU busy.
-  const SLOW_EVERY = 1000 / 15;
-  let slowTimer = 0;
+  // A tick is one of ten steps of the dashes' 8px and one of seventeen of
+  // the fade and back, counted: read off the clock, each was at a phase
+  // none had been at before, and what was drawn for it was of no use to
+  // the next time round.
+  const SLOW_EVERY = 70;
+  let slowTimer = 0, slowStep = 0;
   const slowNeeded = () => (flowing.size > 0 || holds.size > 0) && shown() && !still();
   function slowTick() {
     if (!slowNeeded()) {
@@ -3164,12 +3171,13 @@ function routingPage(part) {
       heldG.style.removeProperty("opacity");
       return;
     }
-    const now_ = performance.now(), fade = (1 - .55 * (1 - Math.cos(2 * Math.PI * (now_ % 1200) / 1200)) / 2).toFixed(3);
+    slowStep = (slowStep + 1) % 170;
+    const fade = (1 - .55 * (1 - Math.cos(2 * Math.PI * slowStep / 17)) / 2).toFixed(3);
     // a fade is the opacity of the one group it fades: a custom property
     // set on the layer is inherited, and Chromium worked out the style of
     // every wire and dot under it again 15 times a second, a cost that
     // grew with the requests in flight (9Unscientific on X)
-    if (flowing.size) flows.style.setProperty("--rt-dash", (-(now_ % 700) / 700 * 8).toFixed(2) + "px");
+    if (flowing.size) flows.style.setProperty("--rt-dash", (-(slowStep % 10) * .8).toFixed(2) + "px");
     if (holds.size) heldG.style.opacity = fade;
     else heldG.style.removeProperty("opacity");
   }

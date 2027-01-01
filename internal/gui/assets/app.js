@@ -14159,7 +14159,7 @@ function capHeldOf(q, capFor, paced = () => 0) {
     if (until > now) {
       const names = h.pace?.some || [];
       if (!names.includes(nm)) names.push(nm);
-      h.pace = { ...(h.pace?.back >= until ? h.pace : { pace: 1, name: nm == w.name ? winName(w) : nm, used: w.used, cap: quotaElapsed(w), back: until, all: h === all }), some: names };
+      h.pace = { ...(h.pace?.back >= until ? h.pace : { pace: 1, name: nm == w.name ? winName(w) : nm, used: w.used, cap: w.paceFree, back: until, all: h === all }), some: names };
     }
     const cap = capFor(w);
     if (!cap || w.used < cap) continue;
@@ -14183,12 +14183,12 @@ function directNote(agent) {
 function capHeldNote(held, cap, several, direct, fallsBack) {
   const alone = several ? "" : "\n" + (fallsBack ? t("With no other account on, requests go to this provider's fallbacks until then") : t("With no other account on, requests are refused with a usage-cap error until then"));
   if (held.pace) {
-    // ahead of its pace: when time has caught up, the date once that is
+    // ahead of its pace: when more of it is free, the date once that is
     // over a day away
     const at = new Date(held.back), far = held.back - Date.now() > 864e5;
     const n = el("span", "using acap-held" + (direct ? " acap-direct" : ""), (held.all ? "" : held.some.join(", ") + " · ")
       + (direct ? t("Ahead of its pace · {agent} still uses it", { agent: direct }) : far ? t("Ahead of its pace · back {when}", { when: resetClock(at) }) : t("Ahead of its pace · back {in}", { in: untilText(at) })));
-    n.title = t("{window} is {n}% used with {gone}% of its time gone by, and is kept to its pace: magpie sends this account nothing {window} counts until {when}, when time has caught up", { window: held.name, n: Math.round(held.used), gone: Math.floor(held.cap), when: at.toLocaleString(intlLang()) })
+    n.title = t("{window} is {n}% used with {gone}% of it free so far, and is kept to its pace: magpie sends this account nothing {window} counts until {when}", { window: held.name, n: Math.round(held.used), gone: Math.floor(held.cap), when: at.toLocaleString(intlLang()) })
       + (direct ? "\n" + directNote(direct) : alone);
     return n;
   }
@@ -14264,7 +14264,7 @@ function windowCapMeter(m, p, user, w) {
     : own >= 100 ? t("No cap on {window}: it is used to 100%, whatever this account's cap. Click to change", { window: name })
     : own ? t("{window} has a cap of its own: magpie counts this account as used up once {window} is at {n}%, until it renews. Click to change", { window: name, n: own })
     : !paced && t("Click to give {window} a cap of its own, apart from this account's", { window: name }),
-    paced && t("{window} is kept to its pace: magpie stops using this account while more of it is used than its time gone by, and goes on once time has caught up. Its first 5% is always free to use. Click to change", { window: name })].filter(Boolean).join("\n");
+    paced && t("{window} is kept to its pace: magpie stops using this account once what is free so far is used, and goes on when more is. Over a day long, it frees an even share each day, and unused shares stay free; a shorter one frees it as time goes by. Click to change", { window: name })].filter(Boolean).join("\n");
   menuOpener(b);
   b.onclick = (e) => {
     e.stopPropagation();
@@ -18635,7 +18635,7 @@ const hitTip = (r, p) => p > 0 ? t("{a} of {b} prompt tokens read from the cache
 const cacheHitTip = (x) => hitTip(x.cache_read || 0, cachePrompt(x));
 // what a hit rate leaves out, when it leaves anything out
 const cacheLeftOut = (x) => x.cache_unknown_calls
-  ? t(x.cache_unknown_calls === 1 ? "{n} request left out: its vendor doesn't count the cache" : "{n} requests left out: their vendor doesn't count the cache", { n: ledNum(x.cache_unknown_calls) })
+  ? t(x.cache_unknown_calls === 1 ? "{n} request left out: no cache is counted for it" : "{n} requests left out: no cache is counted for them", { n: ledNum(x.cache_unknown_calls) })
   : "";
 // the median of a histogram of 2% bins (usage.speedHist, as JSON: bin to
 // count; bin 400 holds 1), the two middle values' mean for an even count,
@@ -21310,7 +21310,9 @@ async function renderUpdate(r, u) {
       sub.textContent = t(u.ahead ? "Newer than {c}'s {d}; it updates once {c} passes it" : u.channel == "daily" ? "Up to date on Daily" : u.channel ? "Up to date on Stable" : "Up to date", { c: t(u.channel == "daily" ? "Daily" : "Stable"), d: u.latest }) + (u.newest ? " · " + t("{v} is out on Every version", { v: u.newest }) : "");
       if (u.held) sub.textContent = heldBack(u.held);
       if (u.ahead || u.held) sub.classList.add("wraps");
-      if (u.newest) btn(t("Switch to Every version"), () => savePrefs({}, { updateChannel: "" }));
+      // in front of the version: it came up under the pointer that had just
+      // clicked Check (tw2k on X)
+      if (u.newest) val.prepend(btn(t("Switch to Every version"), () => savePrefs({}, { updateChannel: "" })));
       btn(t("Check"), check);
       break;
     case "error":
@@ -21346,8 +21348,9 @@ async function renderUpdate(r, u) {
   // not beside an update on offer, whose own path restarts, nor past a
   // narrow row's room. Named for what it does: a bare Restart beside
   // Check read as installing an update (realfxw on X restarted again and
-  // again on a version newer than Daily's)
-  if (!/^(ready|downloading|found|available|blocked)$/.test(u.state) && !u.newest && !(u.state === "error" && u.latest)) btn(t("Restart only"), () => import("./versionrow.js").then(() => restartSelf(r, u)), u.state === "checking");
+  // again on a version newer than Daily's). In front of Check, which so
+  // stays at the row's end under the pointer that clicked it
+  if (!/^(ready|downloading|found|available|blocked)$/.test(u.state) && !u.newest && !(u.state === "error" && u.latest)) val.insertBefore(btn(t("Restart only"), () => import("./versionrow.js").then(() => restartSelf(r, u)), u.state === "checking"), val.querySelector("button"));
   if (kept && !pageShown) kept.remove();
 }
 
@@ -21403,7 +21406,7 @@ function prefsKeep(s) {
     uiFont: s.uiFont || null, codeFont: s.codeFont || null, fallbackFont: s.fallbackFont || "",
     otel: s.otel || {},
     trayUsages: s.trayUsages || [],
-    redact: !!s.redact, redactPersonal: !!s.redactPersonal, redactKinds: s.redactKinds || {}, redactWords: s.redactWords || [], redactWordsAnyCase: !!s.redactWordsAnyCase, redactWordsWhole: !!s.redactWordsWhole, redactShape: !!s.redactShape, redactImagesOff: !!s.redactImagesOff, redactImagesStrict: !!s.redactImagesStrict, codexWarmup: s.codexWarmup || "",
+    redact: !!s.redact, redactPersonal: !!s.redactPersonal, redactKinds: s.redactKinds || {}, redactWords: s.redactWords || [], redactWordsAnyCase: !!s.redactWordsAnyCase, redactWordsWhole: !!s.redactWordsWhole, redactShape: !!s.redactShape, redactImagesOff: !!s.redactImagesOff, redactImagesStrict: !!s.redactImagesStrict, redactModelStrict: !!s.redactModelStrict, codexWarmup: s.codexWarmup || "",
     claudeWarmup: s.claudeWarmup || "", codexWarmAt: s.codexWarmAt || "", claudeWarmAt: s.claudeWarmAt || "",
     codexWarmAts: warmTimes(s.codexWarmAts, s.codexWarmAt), claudeWarmAts: warmTimes(s.claudeWarmAts, s.claudeWarmAt), codexWarmQuiet: s.codexWarmQuiet || "", claudeWarmQuiet: s.claudeWarmQuiet || "", workbuddyCheckin: !!s.workbuddyCheckin, traeCheckin: !!s.traeCheckin, minimaxCheckin: !!s.minimaxCheckin, qoderCheckin: !!s.qoderCheckin, checkinAt: s.checkinAt || "", noStats: !!s.noStats, noUsageStats: !!s.noUsageStats, signInLinkOnly: !!s.signInLinkOnly, skillCheckOff: !!s.skillCheckOff,
     replyModel: s.replyModel || "", noLoopGuard: !!s.noLoopGuard, claudeLeanPrompt: !!s.claudeLeanPrompt, claudeNoExtraUsage: !!s.claudeNoExtraUsage, claudeRegionHold: !!s.claudeRegionHold, claudeWaysOut: s.claudeWaysOut || [], claudePrintMode: !!s.claudePrintMode, refusalRetries: s.refusalRetries ?? null, retryAfterCap: s.retryAfterCap ?? null, keepHeldAfter: s.keepHeldAfter ?? null, retryCount: s.retryCount ?? null, retryCodes: s.retryCodes || "", passCodes: s.passCodes || "",

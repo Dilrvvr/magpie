@@ -74,6 +74,8 @@ func init() {
 	sessions.WSLRunning = WSLRunning
 	sessions.WSLListed = wslAnswered
 	sessions.WSLOff = func() bool { return !wslLooks() }
+	// with the Codex desktop app and no codex CLI, the app's own resumes
+	sessions.CodexApp = codexAppCLI
 	// an agy conversation started on magpie's gateway is picked up again
 	// there, with the variables and --model it was started with
 	sessions.AgyStart = func() string {
@@ -576,6 +578,7 @@ func onMachineAll(home, cfg string) []*Agent {
 		codebuddy(home),
 		pencil(home),
 		infinitary(home, cfg),
+		claudeOffice(home),
 		paseo(home),
 		openPencil(home, cfg),
 		openBot(home, cfg),

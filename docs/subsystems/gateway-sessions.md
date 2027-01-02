@@ -778,7 +778,11 @@ shape keeps `prompt_tokens`, cache read included, as `input_tokens`, while
 the gateway records the uncached part. Qoder and Qoder CN do (#7107:
 29,351 = 1,703 + 27,648), so every call they made through magpie was
 listed again under Not through magpie, at a ~50% cache hit (Toby5080 on
-X). The match must still be the only one both ways, and every agent's
+X). Since #12158 their own files are read with the cached input taken out
+of `input_tokens` (`ccAgentTokens` in
+[`sessions.go`](../../internal/sessions/sessions.go)), so a call that never
+went through magpie counts its cache once too; the pairing stays for any
+other agent that writes so. The match must still be the only one both ways, and every agent's
 calls are paired so. A call whose model, or the model it asked for, is a
 routing group's id (`group/<id>`, also after `magpie/`) is the gateway's
 however it pairs, as a call under one of magpie's alias ids is
@@ -3374,9 +3378,14 @@ resume go on another provider (codex-rs `config_manager.rs`
 `load_for_resume`). So a Codex thread saved on a provider other than the
 one Codex is on runs as `codex resume -c model_provider=<its provider> <id>`
 while config.toml has that table, or it is a built-in (`openai`, `ollama`,
-…), and Codex runs it embedded, on its own provider; when the provider is
-gone, `MoveCodexProvider` moves it to the one Codex is on first (its files
-in magpie's trash), and it resumes there (mrten_95615 on Discord). A WSL
+…), and Codex runs it embedded, on its own provider. A provider only a
+`<name>.config.toml` has (`codex -p <name>`, `CodexProfilesIn`) isn't gone:
+the thread runs as `codex resume -p <name> <id>` (tried with Codex 0.180.0),
+and is never moved, as it was, onto the provider config.toml is on, which
+was then sent all of it (#12190, `TestCodexResumeInItsProfileFile`). When
+the provider is gone, `MoveCodexProvider` moves it to the one Codex is on
+first (its files in magpie's trash), and it resumes there (mrten_95615 on
+Discord). A WSL
 distro's Codex session is as listed. `TestCodexResumeOnItsProvider`; both
 cases were resumed by a real Codex 0.166.0 in a sandbox `CODEX_HOME`.
 `codex resume <id>` looks only in its own home's `sessions`, so a
@@ -3385,6 +3394,14 @@ session of another Codex home (`~/.codex-work`, `CodexDirs`) is listed as
 while magpie runs with no `CODEX_HOME`, as a Claude Code session names its
 config folder ([`claude_folder.go`](../../internal/sessions/claude_folder.go),
 `TestCodexSessionResumedInItsHome`); `ResumeNow` keeps that prefix.
+With the Codex desktop app and no `codex` command, the line starts the
+app's own, `<the app's codex> resume --no-daemon <id>`
+([`codex_app.go`](../../internal/sessions/codex_app.go)): on Windows the
+newest `%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\codex.exe`, on macOS
+`codex-cli/bin/codex` in the app's bundle, on Linux `resources/codex` of its
+package (`codexAppCLI`, [`codex_app_cli.go`](../../internal/agent/codex_app_cli.go)).
+The app puts it nowhere a terminal looks, and without `--no-daemon` it stops
+at "no complete local package" (#11950). `TestCodexResumesWithTheAppsOwn`.
 
 The Sessions page draws only main sessions on top. A session's subagents are
 folded under its row ("2 subagents"); unfolded, each is a row of its task and

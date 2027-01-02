@@ -364,6 +364,12 @@ and trusted only as far as who can write it.**
   `dist` branch. Its sha512 comes from the same branch, so it only guards
   against a bad mirror. The trust is in who can push `dist`: publish.yml
   on a push to main (pull_request runs get no write token).
+- Done right on 01-02: 0ef8ccb52b swapped the lodash and PapaParse that
+  agents' pages load for versions past three advisories, and said the
+  files were npm's own, checked against npm's sha512. The review fetched
+  both tarballs, matched their integrity and found the shipped files byte
+  for byte their `.min.js`. The same commit added a daily OSV check of the
+  JavaScript magpie ships, which govulncheck never read.
 - Seen 1× (2026-10-14).
 
 **Text magpie adds to a prompt that goes to a vendor names neither magpie
@@ -781,8 +787,14 @@ and what it grew by is in each body that grows it.**
   in the code standards" (ede028ae3c) wasn't so: no row there said to
   keep the log. It is now in "A record is written once its run has
   ended".
-- Seen 6× (2026-10-17, 2026-10-28, 2026-11-18, 2026-12-02,
-  2026-12-07, 2026-12-31); moved to the code standards.
+- 01-02: the review twice in one evening. Its whole internal/agent run
+  for #2766 went through `| tail -40` and its whole internal/library
+  run for #3045 through `| tail -5`. Each said FAIL and nothing else,
+  and each had to be run again. Knowing the rule didn't stop the pipe,
+  so the review's scripts now source one helper, `kept NAME cmd`, that
+  writes the log with `>|` and prints each failing test's own output.
+- Seen 7× (2026-10-17, 2026-10-28, 2026-11-18, 2026-12-02,
+  2026-12-07, 2026-12-31, 2027-01-02); moved to the code standards.
 
 **A red only CI's OS shows is probed on CI's runners, with the
 suspect switched on and off, not rerun.** Start from what changed in
@@ -1078,6 +1090,25 @@ skipped.**
   the project's minimums (testenv.MinBun, go.mod's go line).
 - Seen 1× (2027-01-01).
 
+**A new test is run by the runner CI runs it with, at that runner's
+defaults.**
+- e4134bcd7 (plugins, 01-02) added "a browser that will not leave is
+  killed", which takes over five seconds by design: the guard gives a
+  browser five after SIGINT. It had no timeout of its own, and CI runs
+  scripts/ under `bun test`, whose default is 5 s (`node --test` has
+  none). d2af71861's body named the red ("bun test 1.4.5 stops it at
+  5") and shipped past it unfiled. The test job gates dist and npm, so
+  publish runs 53244551283 and 53244945197 stopped at that one test,
+  and trae 0.2.126, inkstone, meoo and the guard's other bumps reached
+  neither npm nor dist until f86245c90 (#3242) gave it 60 s.
+- A fix outside packages/*/package.json doesn't start publish.yml. What
+  it held back goes out only with `gh workflow run publish.yml`
+  (53246161242 put all ten bumped plugins on dist and trae 0.2.126 on
+  npm).
+- Time a new test that waits, and give it a timeout past its own waits
+  when that is longer than the runner's default.
+- Seen 1× (2027-01-02).
+
 ## Concurrency and tests
 
 **A check that reads a value and then how much of the work that value
@@ -1224,8 +1255,9 @@ it lands.**
   channel closed at zero.
 - Seen 1× (2026-12-11).
 
-**A test made heavy to reach a limit is timed under -race, against the
-race step's 8 minutes, before it lands.**
+**A test that runs differently under -race is run under -race before
+it lands: one made heavy is timed against the race step's 8 minutes,
+and one that shrinks its input under raceOn still meets its floors.**
 - 2ce773d823 (12-31) gave each of TestDeepVendorReply's 120 cases a
   million levels of JSON. Its record ran them on macOS without -race.
   CI's race step runs internal/gateway in chunks with
@@ -1237,7 +1269,15 @@ race step's 8 minutes, before it lands.**
   out isn't a race. Size such a test to what proves the limit, or skip
   it under -race when its guarantee isn't about races, and time it with
   `go test -race -run` before pushing.
-- Seen 1× (2026-12-31).
+- d81eb8f53a (01-02, v0.1.8274) added the `https://<token>@host` rule
+  and left its matches to TestSpotsFindWhatTheTextHas's random texts:
+  150,000 of them without -race, 10,000 with it (`if raceOn`). Its
+  record ran internal/redact whole on macOS without -race. The seed is
+  fixed, so ubuntu's race job was red on every run with "rule 99 TOKEN:
+  only 6 matches looked at" (run 53285271144) until 8d949deda0 gave the
+  rule texts of its own. A rule added where a test counts matches gets
+  its own texts, not the random ones.
+- Seen 2× (2026-12-31, 2027-01-02).
 
 **A goroutine that outlives its request takes the swappable values it
 reads when it starts.**
@@ -1518,7 +1558,18 @@ package-global state they leave.**
   package state with the one that reads it, in one process
   (`-run '^(A|B)$'`), and clear the state in a t.Cleanup where it is
   made.
-- Seen 1× (2026-11-15).
+- 01-02, in the plugins repo: 0d5856fcb's new sliced-scan.test.mjs
+  imported agent-office's office.hooks.mjs for one pure function. The
+  module reads MAGPIE_AGENT_OFFICE_PAGE, and starts a host, when it
+  loads, and bun runs every test file in one process in no fixed order.
+  When bun ran sliced-scan first, agent-office.test.mjs got its instance
+  and wrote live.js into the package's own page/. Publish run
+  53308534615 went red, so workbuddy 0.2.106 stayed off npm. d2bf6b5cc
+  loads each in-process import under a specifier of its own
+  (`./office.hooks.mjs?agent-office-test`), with the variable set.
+  Bun sorts the files it is given: to force the other order, name a copy
+  to sort first.
+- Seen 2× (2026-11-15, 2027-01-02).
 
 **A value put in a request's context lives as long as anything that
 holds the context, a stopped timer included.**
@@ -1926,6 +1977,37 @@ cause:
     way in a whole internal/plugin run. f364d639f6 fixed all three,
     with a test red on the old answer. A red that only a whole-package
     run on a busy machine shows is still the patch scan's to find.
+  - 01-02: an eighth time, and longer again. joei4cm posted a fix
+    branch for #7628 (TestOrdinaryCallCancelTellsTheHost: admit() puts
+    a call in h.calls before enqueueLine queues it, so a cancel in
+    between owes the host no abort) on 11-24, 17 hours after it was
+    filed, with a hand-broken run red on the old test. It sat 39 days
+    with no reply, until macOS CI went red on it at 8f0933dd54 (run
+    53290296383), and landed as written in c3914920ee. The patch scan
+    reads every open red issue, the oldest too, not only the day's.
+  - 01-02: a ninth time, and the longest yet. skygunner found #2761's
+    cause on 10-27 (filememo trusts a file's time and size once it is
+    2s old, and TestSummaryInvalidatesSameStampPrice then puts that
+    time back with a same-size rewrite), with a 2.5s pause that is red
+    on the old test, and left a fork branch. It sat 67 days under one
+    "seen again" comment, while 008197910e shipped past the same red
+    on 12-23. ba0328dad5 fixed it and its two siblings by dating the
+    file ahead, since the branch's package clock no longer fit main.
+    A patch that has gone stale is still answered, and its method is
+    still used: the fix here used the patch's pause as its red check.
+  - 01-02: a tenth, the same evening. AnxForever and Totopo27 each
+    posted the same fix for #2425 on 10-15 (TestClaudeAsRootEnv expects
+    a root magpie on Windows, where root() is always false; the symlink
+    sweep needs a privilege there), each run on Windows 11. It waited
+    79 days while the test stayed red on Windows, which CI only
+    compiles, and landed as written in 5b2f36971b. The same scan
+    found ggbdpq's patches on #2686 and #3476 and skygunner's on #2541
+    and #1971 unanswered too. A red that only Windows shows has no CI
+    run to press on it, so the patch scan is its only reader.
+    skygunner's two landed the same night (8380ede2c8, 11c2f5990a), and
+    ump45nose's #2388 patch from 10-15 (128588a218), which waited 79
+    days; a wait it left unbounded was given 30s and falls through to the
+    test's own assertions, so a missing save still says what is missing.
   - One test's subtests were filed three times: #2169, #2711 and #2737
     are all TestTranslatedStreamKeepsClientAlive. Search the test's name
     before filing, and file per test.
@@ -2158,7 +2240,17 @@ names every file and owns none.
   gateway's tests without it.
 - "Known" cites the issue that knows it. A red with no issue gets one,
   with its output and the host's environment, in the same commit.
-- Seen 1× (2027-01-01).
+- 01-02: 64fb5c0973 (#12126) ran `go test ./...` on its author's Mac and
+  left four reds "as red on the untouched base here", each with a guess
+  or nothing: TestPiInstallersFoundOffPath ("this Mac has a pi"),
+  TestAppUpdateTakesThePatch ("this Mac's files carry attributes"),
+  TestEveryAgentFollowsContextCap and TestSkydiveWindowGround. None has
+  an issue. At a736d4ea41 the first three pass on mote, and so does the
+  pi test with BUN_INSTALL, PNPM_HOME, VOLTA_HOME, the npm prefix or
+  MISE_DATA_DIR pointing at a pi. A test that goes red only on one
+  machine reads something of that machine's; its output was on that
+  machine alone, and now nobody can find it.
+- Seen 2× (2027-01-01, 2027-01-02).
 
 **An issue number or a URL a command prints is read back before
 anything cites it.**
@@ -2195,7 +2287,16 @@ for a red's issue (in the code standards) covers bugs too.
 - Each tick lists open issues whose comments carry a diff or a branch
   from someone else, and reviews them the way a PR is: harm first, red
   on the old code, siblings, credit.
-- Seen 1× (2026-12-01).
+- 01-02: two fixes made a posted patch again without naming the issue.
+  7f2706e7fb (11-08) masked System One requests. That privacy hole,
+  #2389 (vianbara), had had ump45nose's patch since 10-15 and
+  skygunner's since 10-23, and it stayed open with no answer for 55
+  days after the fix. e6c3a625ea (12-23) let TestPluginSOCKSProxy take
+  either form for https, as skygunner's d5b15a6 on #2207 had done 17
+  days before, and #2207 stayed open, unanswered. Before writing a fix,
+  search the issues for its symptom (the test's name, the route). Take
+  the patch found there, with credit, and answer the issue.
+- Seen 2× (2026-12-01, 2027-01-02).
 
 **A change no user can undo gets a real run per vendor before its tag.**
 - 9fcf6a6e7, f9ceac162 and 7d7dba31a (10-16) moved every deprecated
@@ -2661,6 +2762,17 @@ standards since 10-18, widened to a worktree and its logs. See
   not finished at push", the third day (12-02, 12-04) a run left for
   after the push wrote no result anywhere. A new lesson is first
   checked against this list: the 12-02 entry restated this rule.
+  On 01-02 three security fixes, two marked Urgent, were pushed and
+  tagged with their own package "still going": a6fc2dade7
+  (internal/gateway), 2450dfc9f9 (internal/agent, library, provider)
+  and df0faa27b3 (internal/agent, v0.1.8267).
+  df0faa27b3 quoted the key in every launch line and ran the launch,
+  agy, Cursor and key tests by name. TestWSLAgyPick, in the same
+  package, pinned the unquoted line and was red on main until
+  931db161e4, when the author's whole run ended. An Urgent trailer
+  doesn't make a package's run optional: it is minutes, and a test
+  named for another thing (TestWSL*) that pins the changed text is
+  found by grepping the tests for that text, not by its name.
 - **One full suite runs on a machine at a time** (10-16, 10-17, 11-16).
   On 11-16 64c426158 ran the GUI suite on mica beside another session's
   full suite, was pushed with it still running, and named its 90 reds by
@@ -2913,7 +3025,12 @@ each one.
       before the push, again after a rebase (92e760f3d, 5a0e0378c);
     - GUI files picked by grepping the tests for the selectors and
       words the change touches, not by file name; a layout change runs
-      every file of its page (2bb201162, 57246b381);
+      every file of its page (2bb201162, 57246b381). A control taken
+      out is grepped for by each thing a test finds it by: 2108baf380
+      (01-02) took the add sheet's "More in Plugins" tile out of a
+      search and mended the three files that name `.more-plugins`,
+      while plugin-pick-sub found it as `.tile[data-pick="plugins"]`
+      and was red in 22 tests until 3df3d7c1ef;
     - a new API the page calls: menu-scroll.test.cjs, whose fixture
       throws on any path it doesn't list, and every test that counts
       the page's requests. 95c893afd's /api/groups/savings left

@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/yetone/magpie/internal/proc"
@@ -73,7 +75,8 @@ func RemoveRetired(bundle string) {
 	os.Remove(retiredDir(bundle)) // only when empty
 }
 
-// unusedRetired is the copies in bundle's retiredDir no process runs from.
+// unusedRetired is the copies in bundle's retiredDir no process runs from,
+// another user's (fast user switching) no more than this one's.
 func unusedRetired(bundle string) []string {
 	if runtime.GOOS != "darwin" || bundle == "" {
 		return nil
@@ -92,7 +95,54 @@ func unusedRetired(bundle string) []string {
 			unused = append(unused, p)
 		}
 	}
-	return unused
+	if len(unused) == 0 {
+		return nil
+	}
+	// lsof, asked as this user, doesn't see what another user's processes
+	// have open (#12222)
+	exes, err := exePaths()
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(unused, func(p string) bool { return anyIn(exes, p) })
+}
+
+// exePaths is proc.ExePaths, a variable so tests can have it fail.
+var exePaths = proc.ExePaths
+
+// stageInUse says whether the app in the stage folder dir, one an Install
+// replaced and couldn't move away, has a process running from it, this
+// user's or another's; true when that can't be told.
+func stageInUse(dir string) bool {
+	app := filepath.Join(dir, stagedName)
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	if _, err := os.Lstat(app); errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	exes, err := exePaths()
+	return err != nil || anyIn(exes, app)
+}
+
+// anyIn says whether one of exes, files as the system names them, lies in
+// app, a retired or staged copy; true when app can't be looked at.
+func anyIn(exes []string, app string) bool {
+	want, err := os.Stat(app)
+	if err != nil {
+		return true
+	}
+	in := "/" + filepath.Base(filepath.Dir(app)) + "/" + filepath.Base(app) + "/"
+	for _, exe := range exes {
+		i := strings.LastIndex(exe, in)
+		if i < 0 {
+			continue
+		}
+		if fi, err := os.Stat(exe[:i+len(in)-1]); err == nil && os.SameFile(want, fi) {
+			return true
+		}
+	}
+	return false
 }
 
 // runFrom says whether a process may be running a program in app's

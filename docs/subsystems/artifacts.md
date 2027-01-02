@@ -2095,7 +2095,9 @@ so in one line, there only.
     drawer with file tabs and Copy, Find in page (`Cmd/Ctrl+F`, bridged
     to `runtime.js` text-node `<mark>` highlighting), Export HTML / ZIP,
     Print, Rename, Duplicate, Permissions & storage dialog (with live DB
-    and Assets storage stats + Clear buttons), and Delete.
+    and Assets storage stats + Clear buttons; as wide as its words need,
+    300 to 410px, and each of them on one line in every language:
+    `artifact-perms-layout.test.cjs`), and Delete.
   - Comment enhancements: drag-box area comments (`>= 12px` pointer drag
     in comment mode produces `{path, x, y, w, h}` validated in
     `CheckAnchor`), voice dictation button in comment composer when
@@ -2231,6 +2233,8 @@ so in one line, there only.
     `KaTeX 0.16.21`, `Chart.js 4.5.0`, `Grid.js 5.0.2 + CSS`, `Mermaid 11.17.2`,
     `Pele 1.13.0`, `Marked 15.0.12`) and SIL OFL fonts (`Inter`, `DM Sans`, `Space Grotesk`),
     design conventions, and working zero-CDN interactive starter studios.
+    `internal/artifact/libvulns.mjs` asks OSV each day whether one of them has a
+    published advisory (`.github/workflows/vuln.yml`).
   - Server-side `.jsx`/`.tsx`/`.ts` transpilation (`internal/artifact/jsx.go`,
     powered by embedded Sucrase inside in-process `moejs` with SHA-256 caching)
     compiles supporting `.jsx`/`.tsx`/`.ts` files on serve and auto-wraps
